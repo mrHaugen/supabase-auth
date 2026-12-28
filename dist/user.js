@@ -57,5 +57,5 @@ export function requireUser(options) {
         context.refusedRemoteCall = 401;
         error(401, 'Unauthorized');
     }
-    redirect(303, loginUrl(context.loginPath, currentPage(event)));
+    redirect(303, loginUrl(context.loginPath, currentPage(event), context.allowNext));
 }

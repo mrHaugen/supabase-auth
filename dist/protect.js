@@ -24,7 +24,7 @@ export function protect(options) {
                 // An outage is not a sign-out: the visitor may well be signed in.
                 if (context.unavailable)
                     error(503, 'Service Unavailable');
-                redirect(303, loginUrl(context.loginPath, pageOf(event.url)));
+                redirect(303, loginUrl(context.loginPath, pageOf(event.url), context.allowNext));
             }
         }
         return resolve(event);

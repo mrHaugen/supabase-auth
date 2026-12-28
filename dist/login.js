@@ -7,7 +7,7 @@ import { dev } from '$app/env';
 import { getRequestEvent } from '$app/server';
 import { getContext } from './context.js';
 import { clearAuthCookies, setSiteHint } from './cookies.js';
-import { safeNext } from './safe-next.js';
+import { nextOr } from './safe-next.js';
 import { textFields } from './schema.js';
 const failed = (email, error) => ({ ok: false, email, error });
 function parseEmail(value) {
@@ -220,7 +220,7 @@ export function verifyCode(options = {}) {
         catch {
             // no page to read it from
         }
-        redirect(303, safeNext(next, { fallback: afterLogin, loginPath: context.loginPath }));
+        redirect(303, nextOr(next, afterLogin, context.loginPath, context.allowNext));
     };
 }
 verifyCode.schema = textFields('email', 'code');

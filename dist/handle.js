@@ -150,6 +150,7 @@ export function supabaseAuth(options) {
     const browserClient = options.browserClient === true;
     const siteHint = options.siteHint ?? null;
     const loginPath = options.loginPath ?? '/login';
+    const allowNext = options.allowNext ?? null;
     const allowSignInWith = options.allowSignInWith ?? [];
     /** Whether a session started with these methods counts as a sign-in to this app. */
     const accepts = (methods) => allowSignInWith === 'any' ||
@@ -196,6 +197,7 @@ export function supabaseAuth(options) {
             browserClient,
             siteHint,
             loginPath,
+            allowNext,
             secret,
             auth,
             accepted,

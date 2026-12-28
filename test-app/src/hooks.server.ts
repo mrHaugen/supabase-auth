@@ -10,7 +10,9 @@ export const handle = sequence(
 		secretKey: SUPABASE_SECRET_KEY,
 		browserClient: PUBLIC_BROWSER_CLIENT,
 		// Host-only here; an app with a website on its root domain names that domain.
-		siteHint: {}
+		siteHint: {},
+		// No sign-in ends on an endpoint: a real app may have one that redirects to another site.
+		allowNext: (path) => !path.startsWith('/api/')
 	}),
 	// Pages in (app): to /login?next=…
 	protect({ groups: ['(app)'] })

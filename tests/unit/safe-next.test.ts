@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { safeNext } from '../../src/index.ts';
+import { makeHandle, request } from './helpers/app.ts';
 
 // Requirement 4: `next` is a path on the same site, read the way a browser
 // reads it. Anything else gives the default page.
@@ -81,5 +82,94 @@ describe('4. safe return', () => {
 
 	test('the default page is / when the app names none', () => {
 		expect(safeNext('https://evil.example')).toBe('/');
+	});
+});
+
+// Some paths on the site are no place to land after a sign-in, such as an
+// endpoint that redirects to another site. The app names the paths it allows
+// once, on the hook, and everything that reads a `next` follows it.
+describe('the app limits where `next` may lead', () => {
+	const REFUSED = ['/login', 'https://evil.example/', '//evil.example', '/\\evil.example', '/a/..//evil.example', ''];
+	const notOAuth = (path: string) => !path.startsWith('/oauth/');
+
+	/** `safeNext` as the app calls it in a request the hook ran for. */
+	async function inApp(value: string | null, allowNext: unknown = notOAuth): Promise<string> {
+		const handle = makeHandle({ allowNext: allowNext as (path: string) => boolean });
+		const outcome = await request(handle, {}, () => safeNext(value, { fallback: DEFAULT }));
+		if (outcome.thrown) throw outcome.thrown;
+		return outcome.result!;
+	}
+
+	test('a path the app does not allow gives the default page, the others are taken as before', async () => {
+		expect(await inApp('/oauth/authorize?client_id=x&redirect_uri=https%3A%2F%2Fevil.example')).toBe(DEFAULT);
+		expect(await inApp('/app/orders?page=2#row-7')).toBe('/app/orders?page=2#row-7');
+		expect(await inApp('/')).toBe('/');
+	});
+
+	test.each([
+		'/oauth/authorize',
+		'/oauth/authorize/',
+		'/oauth/authorize?x=1#y',
+		'/a/../oauth/authorize',
+		'/./oauth/authorize',
+		'/%6Fauth/authorize',
+		'/%6fauth/%61uthorize',
+		'/\toauth/authorize',
+		'/oauth/./authorize'
+	])('the app is asked about the path as the site reads it: %j', async (value) => {
+		const seen: string[] = [];
+
+		const result = await inApp(value, (path: string) => (seen.push(path), notOAuth(path)));
+
+		expect(result).toBe(DEFAULT);
+		expect(seen).toEqual(['/oauth/authorize']);
+	});
+
+	test('it is asked about the path alone, without the query', async () => {
+		const seen: string[] = [];
+
+		await inApp('/app/orders/?next=/oauth/authorize#x', (path: string) => seen.push(path) > 0);
+		await inApp('/', (path: string) => seen.push(path) > 0);
+
+		expect(seen).toEqual(['/app/orders', '/']);
+	});
+
+	test('it only narrows: what safeNext refuses is refused without asking the app', async () => {
+		const allowNext = vi.fn(() => true);
+
+		for (const value of REFUSED) expect(await inApp(value, allowNext), value).toBe(DEFAULT);
+		expect(await inApp(null, allowNext)).toBe(DEFAULT);
+		expect(await inApp('/%E0%A4%A', allowNext)).toBe(DEFAULT);
+
+		expect(allowNext).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		['nothing', () => undefined],
+		['a word', () => 'yes'],
+		['a number', () => 1],
+		['a promise', async () => true],
+		['no', () => false]
+	])('only the answer true allows a path: %s refuses', async (_name, allowNext) => {
+		expect(await inApp('/app/orders', allowNext)).toBe(DEFAULT);
+	});
+
+	test('a rule that fails refuses, and says so in the log', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		const result = await inApp('/app/orders', () => {
+			throw new Error('the list is gone');
+		});
+
+		expect(result).toBe(DEFAULT);
+		expect(error.mock.calls.join(' ')).toContain('the list is gone');
+	});
+
+	test('an app that names no rule, and code outside a request, get safeNext as it was', async () => {
+		const handle = makeHandle();
+		const outcome = await request(handle, {}, () => safeNext('/oauth/authorize', { fallback: DEFAULT }));
+
+		expect(outcome.result).toBe('/oauth/authorize');
+		expect(next('/oauth/authorize')).toBe('/oauth/authorize');
 	});
 });

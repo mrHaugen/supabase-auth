@@ -2,6 +2,10 @@
 // login page, so anyone can write one: this function alone decides which are
 // taken, and everything that redirects to a `next` goes through it.
 
+import { getRequestEvent } from '$app/server';
+import { getContext } from './context.js';
+import type { AllowNext } from './types.js';
+
 /** Never fetched: it only shows whether a value stays on the site that reads it. */
 const SITE = 'https://site.invalid';
 const LONGEST = 2000;
@@ -22,23 +26,42 @@ const isPlain = (value: string) => [...value].every((char) => char !== '\\' && c
 /** One leading slash: `//host` and `/\host` are other sites to a browser. */
 const startsOnThisSite = (value: string) => value.startsWith('/') && !value.startsWith('//');
 
-function isLoginPage(pathname: string, loginPath: string): boolean {
+/**
+ * The path as the site routes it: escapes read as SvelteKit reads them (never
+ * `%2F`), and no slash at the end. Null for a path the site cannot have.
+ */
+function routed(pathname: string): string | null {
 	let decoded: string;
 	try {
 		decoded = decodeURI(pathname);
 	} catch {
-		return true; // not a path this site can have; refuse it
+		return null;
 	}
-	const path = decoded.length > 1 ? decoded.replace(/\/+$/, '') : decoded;
-	return path === loginPath || path.startsWith(`${loginPath}/`);
+	return decoded.replace(/\/+$/, '') || '/';
+}
+
+/** Whether the app's own rule takes the path. Only the answer `true` does. */
+function appAllows(allowNext: AllowNext, path: string): boolean {
+	try {
+		return allowNext(path) === true;
+	} catch (error) {
+		console.error(`[supabase-auth] allowNext failed: ${error instanceof Error ? error.message : String(error)}`);
+		return false;
+	}
 }
 
 /**
  * `next` when it is a path on this site, parsed the way a browser parses it;
- * otherwise the fallback. Never the login page itself.
+ * otherwise the fallback. Never the login page itself. The app's rule is asked
+ * last, about a path that passed everything else: it can refuse more, never
+ * let more through.
  */
-export function safeNext(next: string | null | undefined, options: SafeNextOptions = {}): string {
-	const fallback = options.fallback ?? '/';
+export function nextOr(
+	next: string | null | undefined,
+	fallback: string,
+	loginPath: string,
+	allowNext: AllowNext | null
+): string {
 	if (typeof next !== 'string' || next.length > LONGEST) return fallback;
 
 	const value = withoutTabsAndNewlines(next);
@@ -51,8 +74,32 @@ export function safeNext(next: string | null | undefined, options: SafeNextOptio
 	// "/a/..//evil.example" is "//evil.example" once read: check again.
 	const path = url.pathname + url.search + url.hash;
 	if (!startsOnThisSite(path)) return fallback;
-	if (isLoginPage(url.pathname, options.loginPath ?? '/login')) return fallback;
+
+	const page = routed(url.pathname);
+	if (page === null) return fallback;
+	if (page === loginPath || page.startsWith(`${loginPath}/`)) return fallback;
+	if (allowNext && !appAllows(allowNext, page)) return fallback;
 	return path;
+}
+
+/** The rule the app gave `supabaseAuth()`, when this runs in a request the hook has seen. */
+function ruleOfRequest(): AllowNext | null {
+	try {
+		return getContext(getRequestEvent()).allowNext;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * `next` when it is a path on this site, parsed the way a browser parses it;
+ * otherwise the fallback. Never the login page itself, and never a path the
+ * `allowNext` of `supabaseAuth()` refuses. That rule is read from the request:
+ * call this where SvelteKit knows the request (a load, an action, a remote
+ * function, a hook after `supabaseAuth()`).
+ */
+export function safeNext(next: string | null | undefined, options: SafeNextOptions = {}): string {
+	return nextOr(next, options.fallback ?? '/', options.loginPath ?? '/login', ruleOfRequest());
 }
 
 /** The path and query of a request, without the marks SvelteKit adds to a form post. */
@@ -66,7 +113,7 @@ export function pageOf(url: URL): string {
 }
 
 /** The login page, remembering `page` when it is one to return to. */
-export function loginUrl(loginPath: string, page: string | null): string {
-	const next = safeNext(page, { fallback: '', loginPath });
+export function loginUrl(loginPath: string, page: string | null, allowNext: AllowNext | null): string {
+	const next = nextOr(page, '', loginPath, allowNext);
 	return next ? `${loginPath}?next=${encodeURIComponent(next)}` : loginPath;
 }

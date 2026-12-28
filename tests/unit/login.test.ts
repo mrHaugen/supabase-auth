@@ -97,6 +97,20 @@ describe('signing in with a code', () => {
 			expect(done.redirectedTo).toBe('/app');
 		}
 	);
+
+	test('a next the app does not allow ends on the default page; one it allows is followed', async () => {
+		const handle = makeHandle({ allowNext: (path) => !path.startsWith('/oauth/') });
+		const landsOn = async (next: string) => {
+			fake.addUser('kari@example.com');
+			fake.codes.set('kari@example.com', '123456');
+			const url = `https://app.test/login?next=${encodeURIComponent(next)}`;
+			return (await verify('kari@example.com', '123456', { afterLogin: '/app' }, { url, handle })).redirectedTo;
+		};
+
+		expect(await landsOn('/oauth/authorize?client_id=x')).toBe('/app');
+		expect(await landsOn('/%6Fauth/authorize')).toBe('/app');
+		expect(await landsOn('/app/orders?page=2')).toBe('/app/orders?page=2');
+	});
 });
 
 describe('5. no disclosure of accounts', () => {

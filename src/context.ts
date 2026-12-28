@@ -4,7 +4,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { SiteHint } from './cookies.js';
 import type { SecretApi } from './secret.js';
-import type { Auth } from './types.js';
+import type { AllowNext, Auth } from './types.js';
 
 export type RequestContext = {
 	readonly url: string;
@@ -12,6 +12,8 @@ export type RequestContext = {
 	readonly browserClient: boolean;
 	readonly siteHint: SiteHint | null;
 	readonly loginPath: string;
+	/** The app's rule for where a `next` may lead, or null without one. */
+	readonly allowNext: AllowNext | null;
 	readonly secret: SecretApi;
 	/** What the verified token says, whether the session counts or not. */
 	readonly auth: Auth | null;

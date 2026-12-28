@@ -74,6 +74,33 @@ test.describe('signing in with a code', () => {
 			expect(await landsOn(next), JSON.stringify(next)).toBe('/app');
 		}
 	});
+
+	test('a `next` the app does not allow is refused by the code form, the login page and the guard', async ({
+		playwright,
+		baseURL,
+		page,
+		signedIn
+	}) => {
+		// The test app allows no `next` under /api/ (`allowNext` in its hook).
+		const email = await newUser();
+		for (const next of ['/api/me', '/%61pi/me', '/app/../api/me/']) {
+			// A visitor each time: the login page sends on someone who is signed in.
+			const request = await playwright.request.newContext({ baseURL });
+			const forms = await loginForms(request, baseURL!, next);
+			await forms.send(email);
+			const answer = await forms.check(email, await codeFor(email));
+			await request.dispose();
+			expect(answer.status, next).toBe(303);
+			expect(answer.location, next).toBe('/app');
+		}
+
+		// The login page of the app asks `safeNext` where a signed-in visitor goes.
+		await signedIn(email);
+		await page.goto('/login?next=%2Fapi%2Fme');
+		await expect(page).toHaveURL('/app');
+		await page.goto('/login?next=%2Fapp%2Fdeep%2F42');
+		await expect(page).toHaveURL('/app/deep/42');
+	});
 });
 
 test.describe('without JavaScript', () => {

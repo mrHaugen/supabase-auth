@@ -80,7 +80,22 @@ export type SupabaseAuthOptions = {
 	 * nobody.
 	 */
 	allowSignInWith?: 'any' | readonly string[];
+	/**
+	 * Which paths a `next` may lead to after a sign-in, for an app with paths
+	 * a fresh sign-in must not be sent to, such as an endpoint that redirects
+	 * to another site: `(path) => !path.startsWith('/oauth/')`. `verifyCode`,
+	 * `safeNext`, `protect` and `requireUser` all follow it.
+	 *
+	 * It is asked about a path `safeNext` would take, as the site routes it:
+	 * `/a/../oauth/x/` and `/%6Fauth/x` are both asked as `/oauth/x`, without
+	 * query or fragment. Only the answer `true` allows the path, so it can
+	 * refuse more than `safeNext` does, never less. Default: no further limit.
+	 */
+	allowNext?: AllowNext;
 };
+
+/** Whether a `next` may lead to this path. See `allowNext` of `supabaseAuth()`. */
+export type AllowNext = (path: string) => boolean;
 
 export type GuardOptions = {
 	/** Let anonymous users (`signInAnonymously`) through. Default `false`. */

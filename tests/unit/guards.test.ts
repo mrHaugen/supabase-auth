@@ -95,6 +95,19 @@ describe('3. sign-in before data: protect', () => {
 		expect(location(thrown)).toBe('/sign-in?next=%2Fapp');
 	});
 
+	test('a page the app does not allow as `next` sends a visitor to the login page, and not back', async () => {
+		const handle = sequence(
+			makeHandle({ allowNext: (path) => !path.startsWith('/app/export') }),
+			protect({ groups: ['(app)'] })
+		);
+		const visit = async (url: string) => location((await request(handle, { url, routeId: '/(app)/app/x' })).thrown);
+		const required = await request(handle, { url: 'https://app.test/app/export/all?year=2026' }, () => requireUser());
+
+		expect(await visit('https://app.test/app/export/all?year=2026')).toBe('/login');
+		expect(await visit('https://app.test/app/orders?page=2')).toBe('/login?next=%2Fapp%2Forders%3Fpage%3D2');
+		expect(location(required.thrown)).toBe('/login');
+	});
+
 	test('a remote call is neither let in nor refused from where it says it comes from', async () => {
 		// The page of a remote call is whatever the caller wrote in a header.
 		for (const cookies of [[], signedIn]) {

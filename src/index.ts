@@ -15,4 +15,4 @@ export {
 export { signOut, type SignOutOptions } from './sign-out.js';
 export { safeNext, type SafeNextOptions } from './safe-next.js';
 export { isSignedInHint } from './cookies.js';
-export type { Auth, AuthLocals, GuardOptions, NewUsers, SupabaseAuthOptions } from './types.js';
+export type { AllowNext, Auth, AuthLocals, GuardOptions, NewUsers, SupabaseAuthOptions } from './types.js';
