@@ -11,6 +11,8 @@ import { createSecretApi } from './secret.js';
  * the token before it.
  */
 const PROVES_MAILBOX = ['otp', 'magiclink', 'email/signup', 'invite', 'recovery', 'email_change'];
+/** How `amr` names a token granted to an OAuth client: `oauth_provider/authorization_code`. */
+const OAUTH_GRANT = 'oauth_provider';
 /** Every way the token says its session was signed in: the methods of its `amr` claim. */
 function signInMethods(amr) {
     const methods = [];
@@ -39,8 +41,24 @@ function lastSignIn(amr) {
     }
     return { signedInAt: at === null ? null : new Date(at * 1000), signedInWith: method };
 }
+/**
+ * Whether the token was granted to an OAuth client. Supabase Auth can be an
+ * OAuth server: such a token is signed by the project and names the user, and
+ * it carries `client_id` and a method named `oauth_provider/…`. It was handed
+ * to another program, not to this browser.
+ */
+function issuedToClient(claims) {
+    const client = claims.client_id;
+    if (client !== undefined && client !== null && client !== '')
+        return true;
+    return signInMethods(claims.amr).some((method) => method === OAUTH_GRANT || method.startsWith(`${OAUTH_GRANT}/`));
+}
+/** Who the token names, or null when it is not one a browser signs in with. */
 function authOf(claims) {
     if (typeof claims.sub !== 'string' || claims.sub === '')
+        return null;
+    // Never a sign-in, whatever the app accepts: nothing after this sees a user.
+    if (issuedToClient(claims))
         return null;
     return Object.freeze({
         userId: claims.sub,

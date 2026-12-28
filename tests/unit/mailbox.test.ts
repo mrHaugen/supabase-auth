@@ -209,3 +209,77 @@ describe('an app that accepts other ways to sign in says so', () => {
 		}
 	});
 });
+
+// Supabase Auth can be an OAuth server. A token it grants to a client is
+// signed by the project and names the user, and it carries `client_id`. It
+// was given to another program, never to this browser.
+describe('a token issued to an OAuth client is never a browser sign-in', () => {
+	const CLIENT = { client_id: 'a-client-of-the-project' };
+	const GRANT = 'oauth_provider/authorization_code';
+	const EVERY_WAY = [
+		{},
+		{ allowSignInWith: 'any' as const },
+		{ allowSignInWith: [GRANT, 'oauth_provider', 'otp'] },
+		{ allowSignInWith: 'any' as const, siteHint: {} }
+	];
+
+	/** The cookies someone gets by pasting a token with these claims into the session cookie. */
+	const pasted = async (claims: Record<string, unknown>, of: FakeUser = user) => {
+		const session = await fake.sessionFor(of);
+		return fake.cookiesFor({ ...session, access_token: await fake.token({ ...fake.claimsFor(of), ...claims }) });
+	};
+
+	test.each([
+		['the claim and the method of the grant', { ...CLIENT, amr: amrOf(GRANT) }],
+		['the claim alone, beside a method that proves the mailbox', { ...CLIENT, amr: amrOf('otp') }],
+		['the claim alone, without a method', { ...CLIENT, amr: [] }],
+		['the method alone', { amr: amrOf(GRANT) }],
+		['the method alone, as a plain name', { amr: [GRANT] }],
+		['the method beside one that proves the mailbox', { amr: amrOf('otp', GRANT) }],
+		['a grant of another kind', { amr: amrOf('oauth_provider/refresh_token') }]
+	])('%s: nobody, whatever the app accepts', async (_name, claims) => {
+		const cookies = await pasted(claims);
+
+		for (const options of EVERY_WAY) {
+			const seen = await guards(cookies, options);
+
+			expect(seen, JSON.stringify(options)).toMatchObject(NOBODY);
+			expect(seen.auth, JSON.stringify(options)).toBeNull();
+		}
+	});
+
+	test('such a token of an anonymous user is nobody too, also where anonymous users are let in', async () => {
+		const anonymous = fake.addUser(null, { isAnonymous: true });
+		const cookies = await pasted(CLIENT, anonymous);
+		const handle = makeHandle({ allowSignInWith: 'any' });
+
+		const remote = await request(handle, { isRemoteRequest: true, cookies }, () =>
+			optionalUser({ allowAnonymous: true })
+		);
+		const page = await request(
+			sequence(handle, protect({ groups: ['(app)'], allowAnonymous: true })),
+			{ url: 'https://app.test/app', routeId: '/(app)/app', cookies },
+			noop
+		);
+
+		expect(remote.result).toBeNull();
+		expect(location(page.thrown)).toBe('/login?next=%2Fapp');
+	});
+
+	test('the hint for the website goes, and the cookies are left as they are', async () => {
+		const cookies = [...(await pasted({ ...CLIENT, amr: amrOf(GRANT) })), { name: 'signed_in', value: '1' }];
+
+		const { written, event } = await request(makeHandle({ allowSignInWith: 'any', siteHint: {} }), { cookies });
+
+		expect(written.filter(({ name }) => name.startsWith('sb-'))).toEqual([]);
+		expect(isSignedInHint(event.cookies)).toBe(false);
+	});
+
+	test('a session of the browser is not mistaken for one: no client, a method that is no grant', async () => {
+		for (const claims of [{ client_id: null }, { client_id: '' }, { amr: amrOf('oauth') }]) {
+			const seen = await guards(await pasted(claims), { allowSignInWith: 'any' });
+
+			expect(seen, JSON.stringify(claims)).toMatchObject(IN);
+		}
+	});
+});

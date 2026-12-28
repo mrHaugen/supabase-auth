@@ -37,7 +37,8 @@ export type AuthLocals<Database = any> = {
 	/**
 	 * What the verified token says, or null without one. Ask `requireUser()` or
 	 * `optionalUser()` whether someone is signed in: they also know which
-	 * sessions count.
+	 * sessions count. Null also for a token Supabase granted to an OAuth
+	 * client, which is never a sign-in of this browser.
 	 */
 	auth: Auth | null;
 };
@@ -68,7 +69,9 @@ export type SupabaseAuthOptions = {
 	/**
 	 * Ways to sign in that count besides those that prove the person reads the
 	 * mail of the address, named as Supabase names them in the `amr` claim of
-	 * the token: `['password', 'oauth']`. `'any'` lets every way count.
+	 * the token: `['password', 'oauth']`. `'any'` lets every way count, except
+	 * a token granted to an OAuth client (`client_id`, `oauth_provider/…`),
+	 * which nothing lets in.
 	 *
 	 * By default only a session started with something Supabase sent to the
 	 * address counts: a one-time code or a link from an email. A session
