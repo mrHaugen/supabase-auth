@@ -17,18 +17,29 @@ export type BrowserClientOptions = {
 	publishableKey: string;
 };
 
+/** Who is signed in, as page data: what the load of `./layout-server` gives. */
+export type LayoutUser = { id: string; email: string | null };
+
 type LoadEvent<Data> = { data: Data; depends: (...dependencies: `${string}:${string}`[]) => void };
 
+/**
+ * `Data` is what the root `+layout.server.ts` gives. Leave it out when that
+ * file exports the load of this package, as the README shows: pages then know
+ * the type of `user` in their data. An app whose server load gives more names its type:
+ * `browserClient<Database, LayoutServerData>(…)`.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the default of supabase-js itself
-export function browserClient<Database = any>(options: BrowserClientOptions) {
-	return function load<Data extends Record<string, unknown> | null>(
-		event: LoadEvent<Data>
-	): Data & { supabase: SupabaseClient<Database> | null } {
+export function browserClient<Database = any, Data extends Record<string, unknown> = { user: LayoutUser | null }>(
+	options: BrowserClientOptions
+) {
+	// SvelteKit reads the type of page data off this function as it is
+	// exported, so it says what it returns without the help of its caller.
+	return function load(event: LoadEvent<Data>): Data & { supabase: SupabaseClient<Database> | null } {
 		// `invalidate('supabase:auth')` reruns the layout loads after a sign-in or sign-out in the browser.
 		event.depends('supabase:auth');
 		const supabase = browser
 			? (createBrowserClient<Database>(options.url, options.publishableKey) as SupabaseClient<Database>)
 			: null;
-		return { ...(event.data as Data), supabase };
+		return { ...event.data, supabase };
 	};
 }

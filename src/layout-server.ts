@@ -4,9 +4,10 @@
 //
 // It gives the page who is signed in and nothing more: no cookie and no
 // token ever goes into page data.
+import type { LayoutUser } from './layout.js';
 import { optionalUser } from './user.js';
 
-export type LayoutUser = { id: string; email: string | null };
+export type { LayoutUser };
 
 type ServerLoadEvent = { depends: (...dependencies: string[]) => void };
 

@@ -8,8 +8,16 @@
 // browser loads, and it knows the publishable key alone.
 import { createBrowserClient } from '@supabase/ssr';
 import { browser } from '$app/env';
+/**
+ * `Data` is what the root `+layout.server.ts` gives. Leave it out when that
+ * file exports the load of this package, as the README shows: pages then know
+ * the type of `user` in their data. An app whose server load gives more names its type:
+ * `browserClient<Database, LayoutServerData>(…)`.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the default of supabase-js itself
 export function browserClient(options) {
+    // SvelteKit reads the type of page data off this function as it is
+    // exported, so it says what it returns without the help of its caller.
     return function load(event) {
         // `invalidate('supabase:auth')` reruns the layout loads after a sign-in or sign-out in the browser.
         event.depends('supabase:auth');
