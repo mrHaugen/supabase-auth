@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { sendCode, verifyCode } from '../../src/index.ts';
-import { makeHandle } from './helpers/app.ts';
+import { makeHandle, request } from './helpers/app.ts';
 import { COOKIE_NAME, createFakeSupabase, SECRET_KEY, type FakeSupabase } from './helpers/fake-supabase.ts';
 import { send, verify } from './helpers/login.ts';
 import { setDev } from './stubs/app-env.ts';
@@ -33,7 +33,7 @@ describe('signing in with a code', () => {
 		fake.addUser('kari@example.com');
 		const { request } = await import('./helpers/app.ts');
 		const outcome = await request(makeHandle(), { method: 'POST' }, () =>
-			sendCode({ newUsers: 'invited' })({ email: 'kari@example.com' })
+			sendCode({ newUsers: 'invited', answerAfter: 0 })({ email: 'kari@example.com' })
 		);
 
 		expect(outcome.result).toEqual({ ok: true, email: 'kari@example.com' });
@@ -454,6 +454,141 @@ describe('the page is told to try again only when that tells nothing about accou
 			fake.state.otp.set('new@example.com', behaviour);
 			expect(await send('new@example.com', { newUsers: 'all' }), behaviour).toEqual(sent('new@example.com'));
 		}
+	});
+});
+
+// Asking for a code is quick for an address that gets none and slower when an
+// email is sent. Where not everyone gets a code, the form answers no sooner
+// than a set time, whatever happened.
+describe('the time does not tell who has an account', () => {
+	const OTP = '/auth/v1/otp';
+	const LOCAL = 'http://127.0.0.1:54321';
+	const onList = (email: string) => !email.startsWith('refused');
+	type Options = Parameters<typeof sendCode>[0];
+
+	beforeEach(() => {
+		// `setImmediate` stays real: `timed` waits with it for work that is not a timer.
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+		fake.addUser('known@example.com');
+		// Sending an email takes its time.
+		fake.state.slow.set(OTP, 400);
+	});
+	afterEach(() => vi.useRealTimers());
+
+	/** The answer, and after how many milliseconds on the server's clock it came. */
+	async function timed(email: string, options: Options, handle = makeHandle()) {
+		const started = Date.now();
+		let after = -1;
+		let outcome: Awaited<ReturnType<typeof request<Awaited<ReturnType<ReturnType<typeof sendCode>>>>>> | undefined;
+		void request(handle, { url: 'https://app.test/login', method: 'POST' }, async () => {
+			const answer = await sendCode(options)({ email });
+			after = Date.now() - started;
+			return answer;
+		}).then((value) => (outcome = value));
+		while (!outcome) {
+			await vi.advanceTimersByTimeAsync(25);
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		if (outcome.thrown) throw outcome.thrown;
+		return { answer: outcome.result!, after };
+	}
+
+	test("with 'invited', an address with a user and one without are answered at the same time", async () => {
+		// Supabase refuses an address without a user at once.
+		const known = await timed('known@example.com', { newUsers: 'invited' });
+		fake.state.slow.delete(OTP);
+		const unknown = await timed('unknown@example.com', { newUsers: 'invited' });
+
+		expect(known).toEqual({ answer: { ok: true, email: 'known@example.com' }, after: 1500 });
+		expect(unknown).toEqual({ answer: { ok: true, email: 'unknown@example.com' }, after: 1500 });
+		expect(fake.callsTo(OTP)).toHaveLength(2);
+	});
+
+	test('with a list, an address on it and one that never reaches Supabase are answered at the same time', async () => {
+		const listed = await timed('known@example.com', { newUsers: onList });
+		const refused = await timed('refused@example.com', { newUsers: onList });
+
+		expect(listed).toEqual({ answer: { ok: true, email: 'known@example.com' }, after: 1500 });
+		expect(refused).toEqual({ answer: { ok: true, email: 'refused@example.com' }, after: 1500 });
+		expect(fake.callsTo(OTP)).toHaveLength(1);
+	});
+
+	test.each(['rateLimited', 'projectLimit', 'notAuthorized', 'serverError'] as const)(
+		'a code Supabase did not send (%s) is answered at that time too',
+		async (behaviour) => {
+			fake.state.otp.set('known@example.com', behaviour);
+			fake.state.slow.set(OTP, 90);
+
+			const { answer, after } = await timed('known@example.com', { newUsers: 'invited' });
+
+			expect(answer).toEqual({ ok: true, email: 'known@example.com' });
+			expect(after).toBe(1500);
+		}
+	);
+
+	test('the app sets the time', async () => {
+		const long = await timed('known@example.com', { newUsers: 'invited', answerAfter: 3000 });
+		const longToo = await timed('unknown@example.com', { newUsers: 'invited', answerAfter: 3000 });
+		const none = await timed('refused@example.com', { newUsers: onList, answerAfter: 0 });
+
+		expect(long.after).toBe(3000);
+		expect(longToo.after).toBe(3000);
+		expect(none.after).toBeLessThan(100);
+	});
+
+	test('a time that is no time is the default, never no wait at all', async () => {
+		for (const answerAfter of [Number.NaN, -1, Infinity, '0' as unknown as number]) {
+			const { after } = await timed('refused@example.com', { newUsers: onList, answerAfter });
+
+			expect(after, String(answerAfter)).toBe(1500);
+		}
+	});
+
+	test("with 'all' everyone gets a code and nothing is held back", async () => {
+		const known = await timed('known@example.com', { newUsers: 'all' });
+		const fresh = await timed('new@example.com', { newUsers: 'all', answerAfter: 3000 });
+
+		expect(known.answer).toEqual({ ok: true, email: 'known@example.com' });
+		expect(known.after).toBeGreaterThanOrEqual(400);
+		expect(known.after).toBeLessThan(600);
+		expect(fresh.after).toBeLessThan(600);
+	});
+
+	test('in dev, writing the code in the log does not show in the time', async () => {
+		setDev(true);
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		// Replacing the code is one more request, made only for an address that got one.
+		fake.state.slow.set(LINK, 300);
+		const handle = makeHandle({ url: LOCAL });
+
+		const known = await timed('known@example.com', { newUsers: 'invited' }, handle);
+		const unknown = await timed('unknown@example.com', { newUsers: 'invited' }, handle);
+		const refused = await timed('refused@example.com', { newUsers: onList }, handle);
+
+		expect(vi.mocked(console.log).mock.calls.join(' ')).toContain('known@example.com');
+		const replaced = fake.callsTo(LINK).map((call) => (call.body as { email: string }).email);
+		expect([...new Set(replaced)]).toEqual(['known@example.com']);
+		expect([known.after, unknown.after, refused.after]).toEqual([1500, 1500, 1500]);
+	});
+
+	test('the wait is counted from when the form was sent, not added to the work', async () => {
+		fake.state.slow.set(OTP, 1499);
+
+		expect((await timed('known@example.com', { newUsers: 'invited' })).after).toBe(1500);
+	});
+
+	test('an answer that tells nothing of accounts is not held back', async () => {
+		const invalid = await timed('not-an-address', { newUsers: 'invited' });
+		fake.state.lockRpc = 'unreachable';
+		const noLock = await timed('known@example.com', { newUsers: 'invited' });
+		fake.state.lockRpc = 'ok';
+		fake.lock.set('known@example.com', { attempts: 5, lockedUntil: Date.now() + 600_000, lastAttemptAt: Date.now() });
+		const locked = await timed('known@example.com', { newUsers: 'invited' });
+
+		expect(invalid.answer).toMatchObject({ ok: false, error: 'invalidEmail' });
+		expect(noLock.answer).toMatchObject({ ok: false, error: 'tryAgain' });
+		expect(locked.answer).toMatchObject({ ok: false, error: 'locked' });
+		for (const { after } of [invalid, noLock, locked]) expect(after).toBeLessThan(100);
 	});
 });
 

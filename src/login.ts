@@ -27,6 +27,14 @@ export type SendCodeOptions = {
 	 * function: the app's own list; an address it accepts gets a user.
 	 */
 	newUsers: NewUsers;
+	/**
+	 * The least time, in milliseconds, before the form answers `{ ok: true }`.
+	 * Default 1500. An address that gets no code is answered at once and one
+	 * that gets an email later; held to the same time, the two look alike.
+	 * Set it above what Supabase takes to send an email. With
+	 * `newUsers: 'all'` everyone gets a code and nothing is held back.
+	 */
+	answerAfter?: number;
 };
 
 export type VerifyCodeOptions = {
@@ -76,6 +84,15 @@ function notReached(error: AuthError): boolean {
 /** Supabase looked at the code and refused it; not a rate limit, not a failure of its own. */
 function judgedWrong(error: AuthError): boolean {
 	return Boolean(error.status) && error.status! >= 400 && error.status! < 500 && error.status !== 429;
+}
+
+/** The default of `answerAfter`. */
+const ANSWER_AFTER = 1500;
+
+/** Resolves when the clock of the process shows `time` (as `performance.now()` counts), at once if it has. */
+async function until(time: number): Promise<void> {
+	const wait = Math.ceil(time - performance.now());
+	if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
 }
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -157,14 +174,22 @@ async function whoSignedIn(
  * `newUsers: 'all'`, when the whole project has reached its email limit:
  * neither tells anything about the address.
  *
+ * Unless everyone gets a code (`newUsers: 'all'`), `{ ok: true }` is answered
+ * no sooner than `answerAfter` (1500 ms) after the form came in, so the time
+ * does not tell either.
+ *
  * ```ts
  * export const requestCode = form(sendCode.schema, sendCode({ newUsers: 'invited' }));
  * ```
  */
 export function sendCode(options: SendCodeOptions) {
 	const { newUsers } = options;
+	const asked = options.answerAfter;
+	// A value that is no time gives the default, never an answer at once.
+	const held = typeof asked === 'number' && Number.isFinite(asked) && asked >= 0 ? asked : ANSWER_AFTER;
+	const answerAfter = newUsers === 'all' ? 0 : held;
 
-	return async (data: { email: string }): Promise<SendCodeResult> => {
+	const send = async (data: { email: string }): Promise<SendCodeResult> => {
 		const context = getContext(getRequestEvent());
 		const email = parseEmail(data.email);
 		if (!email) return failed(data.email, 'invalidEmail');
@@ -215,6 +240,15 @@ export function sendCode(options: SendCodeOptions) {
 			if (code) console.log(`[dev] one-time code for ${email}: ${code}`);
 		}
 		return sent;
+	};
+
+	return async (data: { email: string }): Promise<SendCodeResult> => {
+		const started = performance.now();
+		const answer = await send(data);
+		// Every way to `{ ok: true }` takes the same time: no code, a code, and
+		// in dev a code that was also written in the log.
+		if (answer.ok) await until(started + answerAfter);
+		return answer;
 	};
 }
 sendCode.schema = textFields('email');

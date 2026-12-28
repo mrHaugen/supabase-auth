@@ -28,6 +28,14 @@ function notReached(error) {
 function judgedWrong(error) {
     return Boolean(error.status) && error.status >= 400 && error.status < 500 && error.status !== 429;
 }
+/** The default of `answerAfter`. */
+const ANSWER_AFTER = 1500;
+/** Resolves when the clock of the process shows `time` (as `performance.now()` counts), at once if it has. */
+async function until(time) {
+    const wait = Math.ceil(time - performance.now());
+    if (wait > 0)
+        await new Promise((resolve) => setTimeout(resolve, wait));
+}
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** Whether the code may be written in the server's log: in dev, and only against a local Supabase. */
 function showsCodeInLog(supabaseUrl) {
@@ -99,13 +107,21 @@ async function whoSignedIn(supabase, token, typed) {
  * `newUsers: 'all'`, when the whole project has reached its email limit:
  * neither tells anything about the address.
  *
+ * Unless everyone gets a code (`newUsers: 'all'`), `{ ok: true }` is answered
+ * no sooner than `answerAfter` (1500 ms) after the form came in, so the time
+ * does not tell either.
+ *
  * ```ts
  * export const requestCode = form(sendCode.schema, sendCode({ newUsers: 'invited' }));
  * ```
  */
 export function sendCode(options) {
     const { newUsers } = options;
-    return async (data) => {
+    const asked = options.answerAfter;
+    // A value that is no time gives the default, never an answer at once.
+    const held = typeof asked === 'number' && Number.isFinite(asked) && asked >= 0 ? asked : ANSWER_AFTER;
+    const answerAfter = newUsers === 'all' ? 0 : held;
+    const send = async (data) => {
         const context = getContext(getRequestEvent());
         const email = parseEmail(data.email);
         if (!email)
@@ -161,6 +177,15 @@ export function sendCode(options) {
                 console.log(`[dev] one-time code for ${email}: ${code}`);
         }
         return sent;
+    };
+    return async (data) => {
+        const started = performance.now();
+        const answer = await send(data);
+        // Every way to `{ ok: true }` takes the same time: no code, a code, and
+        // in dev a code that was also written in the log.
+        if (answer.ok)
+            await until(started + answerAfter);
+        return answer;
     };
 }
 sendCode.schema = textFields('email');

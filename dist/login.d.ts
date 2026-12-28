@@ -29,6 +29,14 @@ export type SendCodeOptions = {
      * function: the app's own list; an address it accepts gets a user.
      */
     newUsers: NewUsers;
+    /**
+     * The least time, in milliseconds, before the form answers `{ ok: true }`.
+     * Default 1500. An address that gets no code is answered at once and one
+     * that gets an email later; held to the same time, the two look alike.
+     * Set it above what Supabase takes to send an email. With
+     * `newUsers: 'all'` everyone gets a code and nothing is held back.
+     */
+    answerAfter?: number;
 };
 export type VerifyCodeOptions = {
     /** Where to go after sign-in when the address of the login page names no `next`. Default `/`. */
@@ -62,6 +70,10 @@ export type SignedIn = {
  * `tryAgain` is answered when Supabase cannot be reached, and, with
  * `newUsers: 'all'`, when the whole project has reached its email limit:
  * neither tells anything about the address.
+ *
+ * Unless everyone gets a code (`newUsers: 'all'`), `{ ok: true }` is answered
+ * no sooner than `answerAfter` (1500 ms) after the form came in, so the time
+ * does not tell either.
  *
  * ```ts
  * export const requestCode = form(sendCode.schema, sendCode({ newUsers: 'invited' }));

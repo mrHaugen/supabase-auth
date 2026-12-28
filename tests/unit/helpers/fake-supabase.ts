@@ -82,6 +82,8 @@ export async function createFakeSupabase() {
 		jwks: 'ok' as Behaviour,
 		/** Whether the project asks new users to confirm the address (`enable_confirmations`). */
 		confirmation: false,
+		/** How long Supabase takes to answer, in milliseconds, by path. */
+		slow: new Map<string, number>(),
 		/** True when the tokens Auth hands out are signed with a key the project does not publish. */
 		forgedTokens: false,
 		logout: 'ok' as Behaviour,
@@ -185,6 +187,8 @@ export async function createFakeSupabase() {
 		const body = text ? JSON.parse(text) : null;
 		calls.push({ method: request.method, path, body, authorization });
 		const isSecret = authorization === `Bearer ${SECRET_KEY}`;
+		const delay = state.slow.get(path);
+		if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
 
 		if (path === '/auth/v1/.well-known/jwks.json') {
 			if (state.jwks === 'unreachable') throw new TypeError('fetch failed');

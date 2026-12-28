@@ -13,7 +13,8 @@ export async function send(
 	handle: Handle = makeHandle()
 ) {
 	const outcome = await request(handle, { url: 'https://app.test/login', method: 'POST' }, () =>
-		sendCode(options)({ email })
+		// No test waits for the answer, unless it asks for the wait.
+		sendCode({ answerAfter: 0, ...options })({ email })
 	);
 	if (outcome.thrown) throw outcome.thrown;
 	return outcome.result!;

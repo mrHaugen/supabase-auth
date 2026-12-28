@@ -52,6 +52,22 @@ test.describe('[5] no disclosure of accounts', () => {
 		}
 	});
 
+	test('an address that gets no code is answered no sooner than one that gets an email could be', async ({
+		request,
+		baseURL,
+		newUsers
+	}) => {
+		const forms = await loginForms(request, baseURL!);
+		const unknown = newAddress(newUsers === 'list' ? 'refused' : 'unknown');
+
+		const started = Date.now();
+		const answer = await forms.send(unknown);
+
+		// `answerAfter` of `sendCode`, at its default.
+		expect(answer.sent).toBe(true);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+	});
+
 	test('an unknown address is told its code is wrong, like any other, and gets no user', async ({
 		request,
 		baseURL,
