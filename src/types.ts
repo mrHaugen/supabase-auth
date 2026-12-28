@@ -7,7 +7,11 @@ export type Auth = {
 	readonly email: string | null;
 	/** When the user last proved who they are, or null when the token does not say. */
 	readonly signedInAt: Date | null;
-	/** How: `otp`, `password`, `oauth`, `anonymous`, … or null when the token does not say. */
+	/**
+	 * How: `otp`, `password`, `oauth`, `anonymous`, … or null when the token
+	 * does not say. This is what the token says, also for a session the guards
+	 * treat as nobody (see `allowSignInWith`).
+	 */
 	readonly signedInWith: string | null;
 	readonly isAnonymous: boolean;
 };
@@ -25,9 +29,16 @@ export type Auth = {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the default of supabase-js itself
 export type AuthLocals<Database = any> = {
-	/** The Supabase client of this request: the publishable key and the user's session. */
+	/**
+	 * The Supabase client of this request: the publishable key and the session
+	 * in the cookies, also when the guards treat that session as nobody.
+	 */
 	supabase: SupabaseClient<Database>;
-	/** Null when nobody is signed in. */
+	/**
+	 * What the verified token says, or null without one. Ask `requireUser()` or
+	 * `optionalUser()` whether someone is signed in: they also know which
+	 * sessions count.
+	 */
 	auth: Auth | null;
 };
 
@@ -54,6 +65,18 @@ export type SupabaseAuthOptions = {
 	siteHint?: { domain?: string };
 	/** The path of the login page. Default `/login`. */
 	loginPath?: string;
+	/**
+	 * Ways to sign in that count besides those that prove the person reads the
+	 * mail of the address, named as Supabase names them in the `amr` claim of
+	 * the token: `['password', 'oauth']`. `'any'` lets every way count.
+	 *
+	 * By default only a session started with something Supabase sent to the
+	 * address counts: a one-time code or a link from an email. A session
+	 * started another way is valid at Supabase and `locals.auth` shows it, but
+	 * `protect`, `requireUser()`, `optionalUser()` and `authed()` treat it as
+	 * nobody.
+	 */
+	allowSignInWith?: 'any' | readonly string[];
 };
 
 export type GuardOptions = {

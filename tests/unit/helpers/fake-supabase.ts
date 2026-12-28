@@ -37,7 +37,15 @@ async function sign(key: SigningKey, claims: Record<string, unknown>): Promise<s
 }
 
 export type FakeUser = { id: string; email: string | null; isAnonymous?: boolean };
-type Behaviour = 'ok' | 'unknown' | 'rateLimited' | 'serverError' | 'unreachable' | 'hang';
+type Behaviour =
+	| 'ok'
+	| 'unknown'
+	| 'rateLimited'
+	| 'projectLimit'
+	| 'notAuthorized'
+	| 'serverError'
+	| 'unreachable'
+	| 'hang';
 type LockRow = { attempts: number; lockedUntil: number | null; lastAttemptAt: number };
 
 const json = (body: unknown, status = 200) =>
@@ -57,12 +65,19 @@ export async function createFakeSupabase() {
 
 	const users = new Map<string, FakeUser>(); // by email
 	const codes = new Map<string, string>(); // by email
-	const refreshTokens = new Map<string, FakeUser>();
+	// What a refresh keeps of a session: the user and how the session began.
+	const refreshTokens = new Map<string, { user: FakeUser; amr: unknown }>();
 	const lock = new Map<string, LockRow>();
 	const calls: { method: string; path: string; body: unknown; authorization: string | null }[] = [];
 	const state = {
 		otp: new Map<string, Behaviour>(), // by email; default 'ok' for known, 'unknown' otherwise
 		verify: 'ok' as Behaviour,
+		/** Refreshing a token. */
+		token: 'ok' as Behaviour,
+		/** How many refreshes fail on the network before Supabase answers again. */
+		tokenBlips: 0,
+		/** Fetching the project's public keys. */
+		jwks: 'ok' as Behaviour,
 		logout: 'ok' as Behaviour,
 		lockRpc: 'ok' as Behaviour,
 		now: () => Date.now()
@@ -90,7 +105,7 @@ export async function createFakeSupabase() {
 	async function sessionFor(user: FakeUser, overrides: Record<string, unknown> = {}) {
 		const claims = claimsFor(user, overrides);
 		const refresh = `refresh-${nextId++}`;
-		refreshTokens.set(refresh, user);
+		refreshTokens.set(refresh, { user, amr: claims.amr });
 		return {
 			access_token: await sign(key, claims),
 			refresh_token: refresh,
@@ -165,15 +180,39 @@ export async function createFakeSupabase() {
 		calls.push({ method: request.method, path, body, authorization });
 		const isSecret = authorization === `Bearer ${SECRET_KEY}`;
 
-		if (path === '/auth/v1/.well-known/jwks.json') return json({ keys: [key.jwk] });
+		if (path === '/auth/v1/.well-known/jwks.json') {
+			if (state.jwks === 'unreachable') throw new TypeError('fetch failed');
+			if (state.jwks === 'serverError') return json({ code: 503, msg: 'down' }, 503);
+			return json({ keys: [key.jwk] });
+		}
 
 		if (path === '/auth/v1/otp') {
 			const email = String(body.email);
 			const known = users.has(email);
 			const behaviour = state.otp.get(email) ?? (known || body.create_user ? 'ok' : 'unknown');
 			if (behaviour === 'unreachable') throw new TypeError('fetch failed');
+			// As Auth v2.197.0 words them: one code for both limits, told apart by the message.
 			if (behaviour === 'rateLimited')
-				return json({ code: 429, error_code: 'over_email_send_rate_limit', msg: 'wait' }, 429);
+				return json(
+					{
+						code: 429,
+						error_code: 'over_email_send_rate_limit',
+						msg: 'For security purposes, you can only request this after 19 seconds.'
+					},
+					429
+				);
+			if (behaviour === 'projectLimit')
+				return json({ code: 429, error_code: 'over_email_send_rate_limit', msg: 'email rate limit exceeded' }, 429);
+			// The message of this one names the address.
+			if (behaviour === 'notAuthorized')
+				return json(
+					{
+						code: 400,
+						error_code: 'email_address_not_authorized',
+						msg: `Email address "${email}" cannot be used as it is not authorized`
+					},
+					400
+				);
 			if (behaviour === 'serverError') return json({ code: 500, error_code: 'unexpected_failure', msg: 'smtp' }, 500);
 			if (behaviour === 'unknown')
 				return json({ code: 422, error_code: 'otp_disabled', msg: 'Signups not allowed for otp' }, 422);
@@ -196,12 +235,21 @@ export async function createFakeSupabase() {
 		}
 
 		if (path === '/auth/v1/token') {
-			const user = refreshTokens.get(String(body.refresh_token));
-			if (!user) {
+			if (state.tokenBlips > 0) {
+				state.tokenBlips -= 1;
+				throw new TypeError('fetch failed');
+			}
+			if (state.token === 'unreachable') throw new TypeError('fetch failed');
+			if (state.token === 'serverError') return json({ code: 503, msg: 'upstream is down' }, 503);
+			if (state.token === 'rateLimited')
+				return json({ code: 429, error_code: 'over_request_rate_limit', msg: 'Request rate limit reached' }, 429);
+			const known = refreshTokens.get(String(body.refresh_token));
+			if (!known) {
 				return json({ code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }, 400);
 			}
 			refreshTokens.delete(String(body.refresh_token));
-			return json(await sessionFor(user));
+			// A refreshed token tells of the same sign-in as the one before it.
+			return json(await sessionFor(known.user, { amr: known.amr }));
 		}
 
 		if (path === '/auth/v1/user') {

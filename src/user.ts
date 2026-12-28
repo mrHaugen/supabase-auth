@@ -2,13 +2,22 @@ import { error, redirect, type RequestEvent } from '@sveltejs/kit';
 import { getRequestEvent } from '$app/server';
 import { getContext } from './context.js';
 import { loginUrl, pageOf } from './safe-next.js';
+import type { RequestContext } from './context.js';
 import type { Auth, GuardOptions } from './types.js';
 
-/** The verified identity, unless it is an anonymous user the caller has not asked for. */
-export function allowed(auth: Auth | null, options: GuardOptions | undefined): Auth | null {
+/**
+ * The verified identity when the session counts: started in a way the app
+ * accepts, or that of an anonymous user the caller has asked for.
+ */
+export function allowed(
+	context: Pick<RequestContext, 'auth' | 'accepted'>,
+	options: GuardOptions | undefined
+): Auth | null {
+	const { auth } = context;
 	if (!auth) return null;
-	if (auth.isAnonymous && options?.allowAnonymous !== true) return null;
-	return auth;
+	// An anonymous user has no address to prove: `allowAnonymous` alone decides.
+	if (auth.isAnonymous) return options?.allowAnonymous === true ? auth : null;
+	return context.accepted ? auth : null;
 }
 
 /**
@@ -24,11 +33,12 @@ function currentPage(event: RequestEvent): string | null {
 }
 
 /**
- * The signed-in user, or null when nobody is signed in. An anonymous user
- * counts as nobody unless `allowAnonymous` is set.
+ * The signed-in user, or null when nobody is signed in. A session started in
+ * a way the app does not accept counts as nobody, and so does an anonymous
+ * user unless `allowAnonymous` is set.
  */
 export function optionalUser(options?: GuardOptions): Auth | null {
-	return allowed(getContext(getRequestEvent()).auth, options);
+	return allowed(getContext(getRequestEvent()), options);
 }
 
 /**
@@ -39,7 +49,7 @@ export function optionalUser(options?: GuardOptions): Auth | null {
 export function requireUser(options?: GuardOptions): Auth {
 	const event = getRequestEvent();
 	const context = getContext(event);
-	const auth = allowed(context.auth, options);
+	const auth = allowed(context, options);
 	if (auth) return auth;
 
 	if (event.isRemoteRequest) {

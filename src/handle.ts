@@ -8,6 +8,25 @@ import type { Auth, AuthLocals, SupabaseAuthOptions } from './types.js';
 
 type Claims = Record<string, unknown>;
 
+/**
+ * The ways to start a session that take something Supabase sent to the
+ * address, as Supabase Auth names them in the `amr` claim. `otp` is a code
+ * typed in or a link followed from an email; a link followed in a PKCE flow
+ * is named after the email it came in. A refreshed token keeps the claim of
+ * the token before it.
+ */
+const PROVES_MAILBOX: readonly string[] = ['otp', 'magiclink', 'email/signup', 'invite', 'recovery', 'email_change'];
+
+/** Every way the token says its session was signed in: the methods of its `amr` claim. */
+function signInMethods(amr: unknown): string[] {
+	const methods: string[] = [];
+	for (const entry of Array.isArray(amr) ? amr : []) {
+		if (typeof entry === 'string') methods.push(entry);
+		else if (typeof entry?.method === 'string') methods.push(entry.method);
+	}
+	return methods;
+}
+
 /** The sign-in the token tells of: the latest entry of its `amr` claim. */
 function lastSignIn(amr: unknown): Pick<Auth, 'signedInAt' | 'signedInWith'> {
 	let at: number | null = null;
@@ -42,11 +61,11 @@ function authOf(claims: Claims): Auth | null {
  * out. What the cookie says about the user is never read. Anything that goes
  * wrong means nobody is signed in.
  */
-async function identify(supabase: AuthLocals['supabase'], event: RequestEvent): Promise<Auth | null> {
+async function identify(supabase: AuthLocals['supabase'], event: RequestEvent): Promise<Claims | null> {
 	if (!hasAuthCookie(event.cookies)) return null;
 	try {
 		const { data, error } = await supabase.auth.getClaims();
-		return error || !data ? null : authOf(data.claims);
+		return error || !data ? null : data.claims;
 	} catch {
 		return null;
 	}
@@ -101,6 +120,11 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 	const browserClient = options.browserClient === true;
 	const siteHint = options.siteHint ?? null;
 	const loginPath = options.loginPath ?? '/login';
+	const allowSignInWith = options.allowSignInWith ?? [];
+	/** Whether a session started with these methods counts as a sign-in to this app. */
+	const accepts = (methods: string[]) =>
+		allowSignInWith === 'any' ||
+		methods.some((method) => PROVES_MAILBOX.includes(method) || allowSignInWith.includes(method));
 	const cookieOptions = sessionCookieOptions.bind(null, browserClient);
 	const secret = createSecretApi(url, options.secretKey);
 
@@ -124,7 +148,9 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 			}
 		});
 
-		const auth = await identify(supabase as AuthLocals['supabase'], event);
+		const claims = await identify(supabase as AuthLocals['supabase'], event);
+		const auth = claims && authOf(claims);
+		const accepted = auth !== null && accepts(signInMethods(claims?.amr));
 		const locals = event.locals as AuthLocals<Database>;
 		locals.supabase = supabase as AuthLocals<Database>['supabase'];
 		locals.auth = auth;
@@ -137,12 +163,14 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 			loginPath,
 			secret,
 			auth,
+			accepted,
 			refusedRemoteCall: false
 		};
 		setContext(event, context);
 
-		// A hint left behind by a session that has ended.
-		if (!auth && siteHint && isSignedInHint(event.cookies)) clearSiteHint(event.cookies, siteHint);
+		// A hint left behind by a session that has ended, or beside one that does not count.
+		const signedIn = auth !== null && (accepted || auth.isAnonymous);
+		if (!signedIn && siteHint && isSignedInHint(event.cookies)) clearSiteHint(event.cookies, siteHint);
 
 		let response = await resolve(event);
 

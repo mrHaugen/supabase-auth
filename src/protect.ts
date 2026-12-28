@@ -28,7 +28,7 @@ export function protect(options: ProtectOptions): Handle {
 		const isProtected = event.route.id?.split('/').some((segment) => groups.has(segment)) ?? false;
 		if (isProtected) {
 			const context = getContext(event);
-			if (!allowed(context.auth, options)) {
+			if (!allowed(context, options)) {
 				redirect(303, loginUrl(context.loginPath, pageOf(event.url)));
 			}
 		}

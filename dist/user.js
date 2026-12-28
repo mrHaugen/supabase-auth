@@ -2,13 +2,18 @@ import { error, redirect } from '@sveltejs/kit';
 import { getRequestEvent } from '$app/server';
 import { getContext } from './context.js';
 import { loginUrl, pageOf } from './safe-next.js';
-/** The verified identity, unless it is an anonymous user the caller has not asked for. */
-export function allowed(auth, options) {
+/**
+ * The verified identity when the session counts: started in a way the app
+ * accepts, or that of an anonymous user the caller has asked for.
+ */
+export function allowed(context, options) {
+    const { auth } = context;
     if (!auth)
         return null;
-    if (auth.isAnonymous && options?.allowAnonymous !== true)
-        return null;
-    return auth;
+    // An anonymous user has no address to prove: `allowAnonymous` alone decides.
+    if (auth.isAnonymous)
+        return options?.allowAnonymous === true ? auth : null;
+    return context.accepted ? auth : null;
 }
 /**
  * The page to come back to after login. Inside a remote `query` SvelteKit
@@ -23,11 +28,12 @@ function currentPage(event) {
     }
 }
 /**
- * The signed-in user, or null when nobody is signed in. An anonymous user
- * counts as nobody unless `allowAnonymous` is set.
+ * The signed-in user, or null when nobody is signed in. A session started in
+ * a way the app does not accept counts as nobody, and so does an anonymous
+ * user unless `allowAnonymous` is set.
  */
 export function optionalUser(options) {
-    return allowed(getContext(getRequestEvent()).auth, options);
+    return allowed(getContext(getRequestEvent()), options);
 }
 /**
  * The signed-in user. Without one: a page is redirected to the login page,
@@ -37,7 +43,7 @@ export function optionalUser(options) {
 export function requireUser(options) {
     const event = getRequestEvent();
     const context = getContext(event);
-    const auth = allowed(context.auth, options);
+    const auth = allowed(context, options);
     if (auth)
         return auth;
     if (event.isRemoteRequest) {

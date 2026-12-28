@@ -13,7 +13,10 @@ export type RequestContext = {
 	readonly siteHint: SiteHint | null;
 	readonly loginPath: string;
 	readonly secret: SecretApi;
+	/** What the verified token says, whether the session counts or not. */
 	readonly auth: Auth | null;
+	/** Whether the way the session was started is one the app accepts. */
+	readonly accepted: boolean;
 	/** Set when a remote call was refused, so the hook can answer 401. */
 	refusedRemoteCall: boolean;
 };

@@ -2,6 +2,25 @@ import { createServerClient } from '@supabase/ssr';
 import { setContext } from './context.js';
 import { clearSiteHint, hasAuthCookie, isSignedInHint, sessionCookieOptions } from './cookies.js';
 import { createSecretApi } from './secret.js';
+/**
+ * The ways to start a session that take something Supabase sent to the
+ * address, as Supabase Auth names them in the `amr` claim. `otp` is a code
+ * typed in or a link followed from an email; a link followed in a PKCE flow
+ * is named after the email it came in. A refreshed token keeps the claim of
+ * the token before it.
+ */
+const PROVES_MAILBOX = ['otp', 'magiclink', 'email/signup', 'invite', 'recovery', 'email_change'];
+/** Every way the token says its session was signed in: the methods of its `amr` claim. */
+function signInMethods(amr) {
+    const methods = [];
+    for (const entry of Array.isArray(amr) ? amr : []) {
+        if (typeof entry === 'string')
+            methods.push(entry);
+        else if (typeof entry?.method === 'string')
+            methods.push(entry.method);
+    }
+    return methods;
+}
 /** The sign-in the token tells of: the latest entry of its `amr` claim. */
 function lastSignIn(amr) {
     let at = null;
@@ -41,7 +60,7 @@ async function identify(supabase, event) {
         return null;
     try {
         const { data, error } = await supabase.auth.getClaims();
-        return error || !data ? null : authOf(data.claims);
+        return error || !data ? null : data.claims;
     }
     catch {
         return null;
@@ -97,6 +116,10 @@ export function supabaseAuth(options) {
     const browserClient = options.browserClient === true;
     const siteHint = options.siteHint ?? null;
     const loginPath = options.loginPath ?? '/login';
+    const allowSignInWith = options.allowSignInWith ?? [];
+    /** Whether a session started with these methods counts as a sign-in to this app. */
+    const accepts = (methods) => allowSignInWith === 'any' ||
+        methods.some((method) => PROVES_MAILBOX.includes(method) || allowSignInWith.includes(method));
     const cookieOptions = sessionCookieOptions.bind(null, browserClient);
     const secret = createSecretApi(url, options.secretKey);
     return async ({ event, resolve }) => {
@@ -117,7 +140,9 @@ export function supabaseAuth(options) {
                 }
             }
         });
-        const auth = await identify(supabase, event);
+        const claims = await identify(supabase, event);
+        const auth = claims && authOf(claims);
+        const accepted = auth !== null && accepts(signInMethods(claims?.amr));
         const locals = event.locals;
         locals.supabase = supabase;
         locals.auth = auth;
@@ -129,11 +154,13 @@ export function supabaseAuth(options) {
             loginPath,
             secret,
             auth,
+            accepted,
             refusedRemoteCall: false
         };
         setContext(event, context);
-        // A hint left behind by a session that has ended.
-        if (!auth && siteHint && isSignedInHint(event.cookies))
+        // A hint left behind by a session that has ended, or beside one that does not count.
+        const signedIn = auth !== null && (accepted || auth.isAnonymous);
+        if (!signedIn && siteHint && isSignedInHint(event.cookies))
             clearSiteHint(event.cookies, siteHint);
         let response = await resolve(event);
         // A response that carries a session cookie is for this browser alone.

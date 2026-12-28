@@ -1,9 +1,14 @@
+import type { RequestContext } from './context.js';
 import type { Auth, GuardOptions } from './types.js';
-/** The verified identity, unless it is an anonymous user the caller has not asked for. */
-export declare function allowed(auth: Auth | null, options: GuardOptions | undefined): Auth | null;
 /**
- * The signed-in user, or null when nobody is signed in. An anonymous user
- * counts as nobody unless `allowAnonymous` is set.
+ * The verified identity when the session counts: started in a way the app
+ * accepts, or that of an anonymous user the caller has asked for.
+ */
+export declare function allowed(context: Pick<RequestContext, 'auth' | 'accepted'>, options: GuardOptions | undefined): Auth | null;
+/**
+ * The signed-in user, or null when nobody is signed in. A session started in
+ * a way the app does not accept counts as nobody, and so does an anonymous
+ * user unless `allowAnonymous` is set.
  */
 export declare function optionalUser(options?: GuardOptions): Auth | null;
 /**
