@@ -6,6 +6,7 @@ import {
 	rewriteSession,
 	sessionCookies,
 	signInOnPage,
+	storedSession,
 	test
 } from './fixtures.ts';
 
@@ -138,5 +139,39 @@ test.describe('a session that is refreshed', () => {
 		expect(setCookies.some((cookie) => cookie.startsWith('sb-'))).toBe(true);
 		expect(refreshed.headers()['cache-control']).toBe('private, no-store');
 		expect(await refreshed.text()).toContain(email);
+	});
+});
+
+test.describe('a session the browser refreshes itself', () => {
+	test.skip(({ browserClient }) => !browserClient, 'only the app with a browser client');
+
+	test('keeps `Secure` and the other attributes on the cookies it writes again', async ({ page, context }) => {
+		const email = await newUser();
+		await signInOnPage(page, email);
+		await expect(page).toHaveURL('/app');
+		const before = await storedSession(context);
+
+		await page.goto('/');
+		await expect(page.getByTestId('browser-client')).toHaveText(email);
+		await page.getByRole('button', { name: 'Refresh in the browser' }).click();
+		await expect(page.getByTestId('refreshed')).toHaveText('refreshed');
+
+		// The browser holds the new session, and nothing else …
+		const after = await storedSession(context);
+		expect(after.refresh_token).not.toBe(before.refresh_token);
+		const stored = await sessionCookies(context);
+		expect(stored.length).toBeGreaterThan(0);
+		for (const cookie of stored) {
+			// … in cookies set as the server sets them.
+			expect(cookie.secure, cookie.name).toBe(true);
+			expect(cookie.sameSite).toBe('Lax');
+			expect(cookie.path).toBe('/');
+			expect(cookie.domain).toBe('localhost');
+			expect(cookie.httpOnly).toBe(false);
+		}
+
+		// The server reads it too.
+		await page.goto('/app');
+		await expect(page.getByTestId('email')).toHaveText(email);
 	});
 });

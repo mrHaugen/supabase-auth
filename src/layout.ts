@@ -9,6 +9,7 @@
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { browser } from '$app/env';
+import { sessionCookieOptions } from './cookies.js';
 
 export type BrowserClientOptions = {
 	/** The address of the Supabase project. */
@@ -38,7 +39,11 @@ export function browserClient<Database = any, Data extends Record<string, unknow
 		// `invalidate('supabase:auth')` reruns the layout loads after a sign-in or sign-out in the browser.
 		event.depends('supabase:auth');
 		const supabase = browser
-			? (createBrowserClient<Database>(options.url, options.publishableKey) as SupabaseClient<Database>)
+			? (createBrowserClient<Database>(options.url, options.publishableKey, {
+					// As the server sets them, `Secure` included: the client in the
+					// browser writes the cookies again each time it refreshes the token.
+					cookieOptions: sessionCookieOptions(true)
+				}) as SupabaseClient<Database>)
 			: null;
 		return { ...event.data, supabase };
 	};

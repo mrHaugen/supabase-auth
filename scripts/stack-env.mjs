@@ -32,7 +32,7 @@ export function stackRunning() {
 	return answer?.lifecycle === 'running' && Boolean(answer.env?.API_URL);
 }
 
-/** @returns {{ API_URL: string, PUBLISHABLE_KEY: string, SECRET_KEY: string, DB_URL: string }} */
+/** @returns {{ API_URL: string, PUBLISHABLE_KEY: string, SECRET_KEY: string, DB_URL: string, MAILPIT_URL?: string }} */
 export function readStackEnv() {
 	const env = status()?.env;
 	if (!env?.API_URL || !env.PUBLISHABLE_KEY || !env.SECRET_KEY || !env.DB_URL) {

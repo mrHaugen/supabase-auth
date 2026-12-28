@@ -8,6 +8,7 @@
 // browser loads, and it knows the publishable key alone.
 import { createBrowserClient } from '@supabase/ssr';
 import { browser } from '$app/env';
+import { sessionCookieOptions } from './cookies.js';
 /**
  * `Data` is what the root `+layout.server.ts` gives. Leave it out when that
  * file exports the load of this package, as the README shows: pages then know
@@ -22,7 +23,11 @@ export function browserClient(options) {
         // `invalidate('supabase:auth')` reruns the layout loads after a sign-in or sign-out in the browser.
         event.depends('supabase:auth');
         const supabase = browser
-            ? createBrowserClient(options.url, options.publishableKey)
+            ? createBrowserClient(options.url, options.publishableKey, {
+                // As the server sets them, `Secure` included: the client in the
+                // browser writes the cookies again each time it refreshes the token.
+                cookieOptions: sessionCookieOptions(true)
+            })
             : null;
         return { ...event.data, supabase };
     };

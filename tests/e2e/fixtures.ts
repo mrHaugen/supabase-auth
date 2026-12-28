@@ -4,9 +4,9 @@
 import { expect, test as base, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { combineChunks, createChunks } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readStackEnv } from '../../scripts/stack-env.mjs';
-import { oneTimeCode, signIn, signInAnonymously, type TestStack } from '../../src/testing.ts';
+import { oneTimeCode, signIn, signInAnonymously, signInWithPassword, type TestStack } from '../../src/testing.ts';
 
 export type AppOptions = {
 	/** Whether the app under test runs with `browserClient: true`. */
@@ -15,6 +15,8 @@ export type AppOptions = {
 	newUsers: 'invited' | 'list';
 	/** The file the app's server writes its output to. */
 	serverLog: string;
+	/** Where the app reaches Supabase, when that is not the stack itself (see `outage.spec.ts`). */
+	supabaseUrl: string;
 };
 
 const env = readStackEnv();
@@ -45,6 +47,23 @@ export async function newUser(name = 'user'): Promise<string> {
 	return email;
 }
 
+/** A user with a password, as another app that shares the Supabase project could have made. */
+export async function newUserWithPassword(name = 'password'): Promise<{ email: string; password: string }> {
+	const email = newAddress(name);
+	const password = `Pw1!${randomUUID()}`;
+	const { error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+	if (error) throw new Error(`Could not make ${email}: ${error.message}`);
+	return { email, password };
+}
+
+/** Whether a new user must confirm the address (`enable_confirmations`), as hosted projects have it. */
+export async function confirmationIsOn(): Promise<boolean> {
+	const response = await fetch(`${stack.supabaseUrl}/auth/v1/settings`, { headers: { apikey: stack.publishableKey } });
+	const settings = (await response.json()) as { mailer_autoconfirm?: boolean };
+	if (typeof settings.mailer_autoconfirm !== 'boolean') throw new Error('Auth did not tell its settings.');
+	return !settings.mailer_autoconfirm;
+}
+
 export async function userExists(email: string): Promise<boolean> {
 	const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
 	if (error) throw error;
@@ -57,16 +76,25 @@ export const test = base.extend<
 		/** Signs the address in without the login page; gives the session. */
 		signedIn: (email: string) => ReturnType<typeof signIn>;
 		anonymous: () => ReturnType<typeof signInAnonymously>;
+		/** Gives the browser a session started with the user's password. */
+		signedInWithPassword: (user: { email: string; password: string }) => ReturnType<typeof signInWithPassword>;
 	}
 >({
 	browserClient: [false, { option: true }],
 	newUsers: ['invited', { option: true }],
 	serverLog: ['', { option: true }],
-	signedIn: async ({ context, baseURL, browserClient }, use) => {
-		await use((email) => signIn(context, { ...stack, baseURL: baseURL!, browserClient, email }));
+	supabaseUrl: [stack.supabaseUrl, { option: true }],
+	// The cookies are named after the address the app knows Supabase by.
+	signedIn: async ({ context, baseURL, browserClient, supabaseUrl }, use) => {
+		await use((email) => signIn(context, { ...stack, supabaseUrl, baseURL: baseURL!, browserClient, email }));
 	},
-	anonymous: async ({ context, baseURL, browserClient }, use) => {
-		await use(() => signInAnonymously(context, { ...stack, baseURL: baseURL!, browserClient }));
+	anonymous: async ({ context, baseURL, browserClient, supabaseUrl }, use) => {
+		await use(() => signInAnonymously(context, { ...stack, supabaseUrl, baseURL: baseURL!, browserClient }));
+	},
+	signedInWithPassword: async ({ context, baseURL, browserClient, supabaseUrl }, use) => {
+		await use((user) =>
+			signInWithPassword(context, { ...stack, supabaseUrl, baseURL: baseURL!, browserClient, ...user })
+		);
 	}
 });
 
@@ -74,6 +102,38 @@ export { expect, oneTimeCode };
 
 /** The code the address would have got by email. It replaces the one the app asked Supabase to send. */
 export const codeFor = (email: string) => oneTimeCode(stack, email);
+
+// The email Supabase sent, read from the local stack's mailbox.
+
+type Mail = { ID: string; Created: string };
+
+/**
+ * The code in the `nth` email Supabase sent to the address (1 is the first),
+ * waited for. The local stack sends Supabase's standard emails, which hold a
+ * link and no code: the link carries a hash of the address and the code, and
+ * the code is found by trying all of them. (A hosted project is given
+ * templates that show the code, as the README says.)
+ */
+export async function mailedCode(email: string, nth = 1): Promise<string> {
+	if (!env.MAILPIT_URL) throw new Error('The local stack names no mailbox.');
+	const api = `${env.MAILPIT_URL}/api/v1`;
+	let mails: Mail[] = [];
+	for (let tries = 0; tries < 50 && mails.length < nth; tries += 1) {
+		if (tries > 0) await new Promise((resolve) => setTimeout(resolve, 200));
+		const found = await fetch(`${api}/search?query=${encodeURIComponent(`to:"${email}"`)}`);
+		mails = ((await found.json()) as { messages: Mail[] }).messages;
+	}
+	if (mails.length < nth) throw new Error(`Email number ${nth} to ${email} did not arrive.`);
+	mails.sort((a, b) => a.Created.localeCompare(b.Created));
+	const mail = (await (await fetch(`${api}/message/${mails[nth - 1]!.ID}`)).json()) as { HTML: string; Text: string };
+	const hash = /[?&]token=([0-9a-f]{56})\b/.exec(`${mail.HTML} ${mail.Text}`.replaceAll('&amp;', '&'))?.[1];
+	if (!hash) throw new Error(`The email to ${email} holds no link with a token.`);
+	for (let number = 0; number < 1_000_000; number += 1) {
+		const code = String(number).padStart(6, '0');
+		if (createHash('sha224').update(email).update(code).digest('hex') === hash) return code;
+	}
+	throw new Error(`No six-digit code fits the link in the email to ${email}.`);
+}
 
 /** A six-digit code that is not `code`. */
 export function wrongCodeFor(code: string): string {
@@ -183,18 +243,30 @@ export async function sessionCookies(context: BrowserContext) {
 
 type StoredSession = { access_token: string; refresh_token: string; expires_at: number; user: { email: string } };
 
+async function readSession(context: BrowserContext) {
+	const cookies = await sessionCookies(context);
+	const key = cookies[0]?.name.replace(/\.\d+$/, '');
+	if (!key) throw new Error('No session cookie to read.');
+	const stored = await combineChunks(key, (name) => cookies.find((cookie) => cookie.name === name)?.value);
+	if (!stored?.startsWith('base64-')) throw new Error('The session cookie is not in the form expected.');
+	const session = JSON.parse(Buffer.from(stored.slice(7), 'base64url').toString('utf8')) as StoredSession;
+	return { cookies, key, session };
+}
+
+/** The session a browser context holds in its cookies. */
+export const storedSession = async (context: BrowserContext) => (await readSession(context)).session;
+
+/** How the token says its session was signed in: the methods of its `amr` claim. */
+export const signInMethods = (accessToken: string): string[] =>
+	(decodePart(tokenParts(accessToken)[1]).amr as { method: string }[]).map((entry) => entry.method);
+
 /** Rewrites the session a browser context holds in its cookies, the way someone with the browser's dev tools can. */
 export async function rewriteSession(
 	context: BrowserContext,
 	baseURL: string,
 	change: (session: StoredSession) => void
 ): Promise<void> {
-	const cookies = await sessionCookies(context);
-	const key = cookies[0]?.name.replace(/\.\d+$/, '');
-	if (!key) throw new Error('No session cookie to rewrite.');
-	const stored = await combineChunks(key, (name) => cookies.find((cookie) => cookie.name === name)?.value);
-	if (!stored?.startsWith('base64-')) throw new Error('The session cookie is not in the form expected.');
-	const session = JSON.parse(Buffer.from(stored.slice(7), 'base64url').toString('utf8')) as StoredSession;
+	const { cookies, key, session } = await readSession(context);
 	change(session);
 	const value = `base64-${Buffer.from(JSON.stringify(session), 'utf8').toString('base64url')}`;
 	await context.clearCookies({ name: /^sb-/ });
