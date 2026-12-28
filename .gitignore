@@ -1,0 +1,14 @@
+node_modules
+.svelte-kit
+build
+test-results
+playwright-report
+.env
+.env.*
+.DS_Store
+*.log
+# The local stack's signing key and state
+supabase/signing_keys.json
+supabase/.temp
+supabase/.branches
+.logs

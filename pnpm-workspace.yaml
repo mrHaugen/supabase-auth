@@ -1,0 +1,5 @@
+packages:
+  - test-app
+
+# 3 days: refuse package versions younger than this
+minimumReleaseAge: 4320

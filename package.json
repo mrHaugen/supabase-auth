@@ -1,0 +1,78 @@
+{
+	"name": "@mrhaugen/supabase-auth",
+	"version": "0.1.0",
+	"description": "Sign-in with Supabase for SvelteKit 3 apps: who is this, and are they signed in.",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/mrHaugen/supabase-auth.git"
+	},
+	"type": "module",
+	"sideEffects": false,
+	"packageManager": "pnpm@12.18.0",
+	"engines": {
+		"node": ">=22.17"
+	},
+	"files": [
+		"dist",
+		"supabase/migrations"
+	],
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./layout-server": {
+			"types": "./dist/layout-server.d.ts",
+			"default": "./dist/layout-server.js"
+		},
+		"./layout": {
+			"types": "./dist/layout.d.ts",
+			"default": "./dist/layout.js"
+		},
+		"./testing": {
+			"types": "./dist/testing.d.ts",
+			"default": "./dist/testing.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"check": "tsc --noEmit && pnpm --dir test-app check",
+		"lint": "prettier --check . && eslint .",
+		"format": "prettier --write .",
+		"test:unit": "vitest run",
+		"test:db": "node scripts/test-db.mjs",
+		"test:e2e": "pnpm build && pnpm --dir test-app build && playwright test",
+		"test:dev": "node scripts/test-dev.mjs",
+		"test:install": "node scripts/test-install.mjs",
+		"stack:start": "node scripts/stack.mjs start",
+		"stack:stop": "node scripts/stack.mjs stop"
+	},
+	"dependencies": {
+		"@supabase/ssr": "^0.12.7"
+	},
+	"peerDependencies": {
+		"@supabase/supabase-js": "^2.114.0",
+		"@sveltejs/kit": "^3.7.0",
+		"svelte": "^5.57.1"
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"@playwright/test": "^1.60.0",
+		"@supabase/supabase-js": "^2.120.1",
+		"@sveltejs/kit": "^3.7.0",
+		"@types/node": "^26",
+		"eslint": "^10.4.1",
+		"eslint-config-prettier": "^10.1.8",
+		"eslint-plugin-svelte": "^3.19.0",
+		"globals": "^17.6.0",
+		"prettier": "^3.8.3",
+		"prettier-plugin-svelte": "^4.1.0",
+		"svelte": "^5.63.0",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.60.1",
+		"vite": "^8.4.6",
+		"vitest": "^4.1.8"
+	}
+}

@@ -1,0 +1,12 @@
+# Built from src with `pnpm build` and committed, so the package installs from git
+dist
+pnpm-lock.yaml
+node_modules
+.svelte-kit
+build
+test-results
+playwright-report
+.logs
+supabase/supabase.lock
+supabase/.temp
+supabase/.branches
