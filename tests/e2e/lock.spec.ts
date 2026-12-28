@@ -79,22 +79,22 @@ test.describe('[6] the lock', () => {
 		}
 	});
 
-	test('a correct code clears the count', async ({ request, baseURL }) => {
+	test('a correct code clears the count', async ({ playwright, baseURL }) => {
 		const email = await newUser();
-		const forms = await loginForms(request, baseURL!);
-		await forms.send(email);
-		let code = await codeFor(email);
+		// Twice, as a visitor each time: the login page sends on someone who is signed in.
+		for (const round of ['first', 'second']) {
+			const request = await playwright.request.newContext({ baseURL });
+			const forms = await loginForms(request, baseURL!);
+			await forms.send(email);
+			const code = await codeFor(email);
 
-		for (let attempt = 1; attempt <= 4; attempt += 1) {
-			expect((await forms.check(email, wrongCodeFor(code))).error).toBe('wrongCode');
+			for (let attempt = 1; attempt <= 4; attempt += 1) {
+				const answer = await forms.check(email, wrongCodeFor(code));
+				expect(answer.error, `${round} round, attempt ${attempt}`).toBe('wrongCode');
+			}
+			expect((await forms.check(email, code)).status).toBe(303);
+			await request.dispose();
 		}
-		expect((await forms.check(email, code)).status).toBe(303);
-
-		code = await codeFor(email);
-		for (let attempt = 1; attempt <= 4; attempt += 1) {
-			expect((await forms.check(email, wrongCodeFor(code))).error, `attempt ${attempt}`).toBe('wrongCode');
-		}
-		expect((await forms.check(email, code)).status).toBe(303);
 	});
 
 	test('an address without a user is locked the same way, and still gets no user', async ({ request, baseURL }) => {

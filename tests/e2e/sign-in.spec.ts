@@ -44,12 +44,15 @@ test.describe('signing in with a code', () => {
 		await expect(page.getByTestId('email')).toHaveText(email);
 	});
 
-	test('[4] only a path on this site is accepted as `next`', async ({ request, baseURL }) => {
+	test('[4] only a path on this site is accepted as `next`', async ({ playwright, baseURL }) => {
 		const email = await newUser();
 		const landsOn = async (next: string) => {
+			// A visitor each time: the login page sends on someone who is signed in.
+			const request = await playwright.request.newContext({ baseURL });
 			const forms = await loginForms(request, baseURL!, next);
 			await forms.send(email);
 			const answer = await forms.check(email, await codeFor(email));
+			await request.dispose();
 			expect(answer.status, next).toBe(303);
 			return answer.location;
 		};
