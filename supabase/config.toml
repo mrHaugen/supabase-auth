@@ -59,7 +59,12 @@ token_verifications = 10000
 
 [auth.email]
 enabled = true
-enable_confirmations = false
+# On, as hosted projects have it by default: a new user must confirm the address,
+# which a correct one-time code does. `pnpm test:e2e:confirm-off` runs with it off.
+# A hosted project needs `{{ .Token }}` in both the magic link and the
+# confirmation template. This stack takes no templates: it sends Supabase's
+# standard emails, and the tests work the code out from the link in them.
+enable_confirmations = true
 # The wait between two codes for one address. The tests ask twice to meet it.
 max_frequency = "20s"
 otp_length = 6

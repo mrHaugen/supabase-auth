@@ -13,17 +13,18 @@ customer names, domains, project refs, texts or internal comments).
 
 Node 26, pnpm 12. One heavy process at a time.
 
-| Command             | What it does                                                             | Needs the stack |
-| ------------------- | ------------------------------------------------------------------------ | --------------- |
-| `pnpm build`        | `src` → `dist`                                                           | no              |
-| `pnpm test:unit`    | Vitest, against a fake Supabase                                          | no              |
-| `pnpm check`        | `tsc` and `svelte-check` of the test app                                 | no (stop it)    |
-| `pnpm lint`         | Prettier and ESLint                                                      | no (stop it)    |
-| `pnpm stack:start`  | local Supabase without Docker (`pnpm stack:stop` when done)              |                 |
-| `pnpm test:db`      | applies the migration twice, then pgTAP                                  | yes             |
-| `pnpm test:e2e`     | builds the package and the test app, then Playwright                     | yes             |
-| `pnpm test:dev`     | the test app under `vite dev`: signs in with the code the server logs    | yes             |
-| `pnpm test:install` | installs the package from this repo's git into a clean app and builds it | no              |
+| Command                     | What it does                                                              | Needs the stack |
+| --------------------------- | ------------------------------------------------------------------------- | --------------- |
+| `pnpm build`                | `src` → `dist`                                                            | no              |
+| `pnpm test:unit`            | Vitest, against a fake Supabase                                           | no              |
+| `pnpm check`                | `tsc` and `svelte-check` of the test app                                  | no (stop it)    |
+| `pnpm lint`                 | Prettier and ESLint                                                       | no (stop it)    |
+| `pnpm stack:start`          | local Supabase without Docker (`pnpm stack:stop` when done)               |                 |
+| `pnpm test:db`              | applies the migration twice, then pgTAP                                   | yes             |
+| `pnpm test:e2e`             | builds the package and the test app, then Playwright                      | yes             |
+| `pnpm test:e2e:confirm-off` | the same with email confirmation off; restarts the stack before and after | yes             |
+| `pnpm test:dev`             | the test app under `vite dev`: signs in with the code the server logs     | yes             |
+| `pnpm test:install`         | installs the package from this repo's git into a clean app and builds it  | no              |
 
 The stack's keys are read from the CLI by `scripts/stack-env.mjs` and passed through the process environment. Never
 print them and never write them to a file. Never link this repo to a hosted Supabase project.

@@ -11,6 +11,9 @@ const PORT = 4175;
 const base = `http://localhost:${PORT}`;
 const stack = readStackEnv();
 const email = `dev-${randomUUID().slice(0, 13)}@example.com`;
+// Nobody has made a user for this one: with email confirmation on (config.toml),
+// Supabase sends it the confirmation email, whose code is kept apart.
+const newEmail = `dev-new-${randomUUID().slice(0, 13)}@example.com`;
 
 function check(condition, message) {
 	if (!condition) throw new Error(message);
@@ -65,7 +68,8 @@ const server = spawn('pnpm', ['exec', 'vite', 'dev', '--port', String(PORT), '--
 		PUBLIC_SUPABASE_PUBLISHABLE_KEY: stack.PUBLISHABLE_KEY,
 		SUPABASE_SECRET_KEY: stack.SECRET_KEY,
 		PUBLIC_BROWSER_CLIENT: 'false',
-		NEW_USERS: 'invited'
+		// A new address gets a user.
+		NEW_USERS: 'all'
 	}
 });
 let log = '';
@@ -84,8 +88,9 @@ try {
 	const sent = await post(sendAction, { email });
 	check(sent.status === 200 && sent.text.includes('data-testid="sent"'), 'a code was asked for');
 
-	const line = new RegExp(`^\\[dev\\] one-time code for ${email.replaceAll('.', '\\.')}: (\\d{6})$`, 'm');
-	const code = line.exec(log)?.[1];
+	const loggedFor = (address) =>
+		new RegExp(`^\\[dev\\] one-time code for ${address.replaceAll('.', '\\.')}: (\\d{6})$`, 'm').exec(log)?.[1];
+	const code = loggedFor(email);
 	check(Boolean(code), 'the dev server logged the code and the address on one line');
 
 	const checkAction = actions(sent.text).find((action) => action !== sendAction);
@@ -99,6 +104,17 @@ try {
 
 	const app = await call('/app');
 	check(app.status === 200 && app.text.includes(email), 'the page in (app) shows the signed-in user');
+
+	// Once more as someone new, in a browser of their own.
+	cookies.clear();
+	const sentNew = await post(sendAction, { email: newEmail });
+	check(sentNew.status === 200 && sentNew.text.includes('data-testid="sent"'), 'a new address asked for a code');
+	const newCode = loggedFor(newEmail);
+	check(Boolean(newCode), 'the dev server logged the code of the new user');
+	const newSignedIn = await post(checkAction, { email: newEmail, code: newCode });
+	check(newSignedIn.status === 303 && newSignedIn.location === '/app', 'the logged code signs the new user in');
+	const newApp = await call('/app');
+	check(newApp.status === 200 && newApp.text.includes(newEmail), 'the page in (app) shows the new user');
 } catch (error) {
 	console.error(log.replaceAll(/\d{6}/g, '······').slice(-3000));
 	throw error;

@@ -44,6 +44,7 @@
 		"test:unit": "vitest run",
 		"test:db": "node scripts/test-db.mjs",
 		"test:e2e": "pnpm build && pnpm --dir test-app build && playwright test",
+		"test:e2e:confirm-off": "node scripts/test-e2e-confirm-off.mjs",
 		"test:dev": "node scripts/test-dev.mjs",
 		"test:install": "node scripts/test-install.mjs",
 		"stack:start": "node scripts/stack.mjs start",

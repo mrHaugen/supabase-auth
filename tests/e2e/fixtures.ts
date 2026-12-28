@@ -64,11 +64,20 @@ export async function confirmationIsOn(): Promise<boolean> {
 	return !settings.mailer_autoconfirm;
 }
 
-export async function userExists(email: string): Promise<boolean> {
+async function findUser(email: string) {
 	const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
 	if (error) throw error;
 	if (data.users.length === 1000) throw new Error('Too many users in the local stack to look through.');
-	return data.users.some((user) => user.email === email);
+	return data.users.find((user) => user.email === email) ?? null;
+}
+
+export const userExists = async (email: string) => (await findUser(email)) !== null;
+
+/** Whether the user has confirmed the address. */
+export async function hasConfirmed(email: string): Promise<boolean> {
+	const user = await findUser(email);
+	if (!user) throw new Error(`No user for ${email}.`);
+	return Boolean(user.email_confirmed_at);
 }
 
 export const test = base.extend<
