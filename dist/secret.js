@@ -1,0 +1,77 @@
+// The only module that holds the secret key. It does two things with it: the
+// sign-in lock (four database functions only `service_role` may run) and
+// replacing the one-time code of an address. It never reads or writes other
+// data. tests/unit/secret-key.guard.test.ts keeps it that way.
+import { createClient } from '@supabase/supabase-js';
+/** The lock could not be read or written. The caller refuses the sign-in. */
+export class LockUnavailable extends Error {
+    constructor(reason) {
+        super(`the sign-in lock is unavailable: ${reason}`);
+        this.name = 'LockUnavailable';
+    }
+}
+export function createSecretApi(url, secretKey) {
+    let client;
+    function admin() {
+        if (!url || !secretKey)
+            throw new LockUnavailable('the secret key is not set');
+        return (client ??= createClient(url, secretKey, {
+            auth: { persistSession: false, autoRefreshToken: false }
+        }));
+    }
+    const date = (value) => (typeof value === 'string' ? new Date(value) : null);
+    async function lock(name, email) {
+        let result;
+        try {
+            result = await admin().rpc(name, { p_email: email });
+        }
+        catch (error) {
+            if (error instanceof LockUnavailable)
+                throw error;
+            throw new LockUnavailable(`${name} could not be reached`);
+        }
+        if (result.error) {
+            throw new LockUnavailable(`${name} failed (${result.error.code || result.status})`);
+        }
+        return result.data;
+    }
+    return {
+        /** Counts an attempt, atomically, before the code is tried. */
+        async attempt(email) {
+            const data = (await lock('mrhaugen_auth_attempt', email));
+            if (typeof data?.allowed !== 'boolean') {
+                throw new LockUnavailable('mrhaugen_auth_attempt gave no answer');
+            }
+            return {
+                allowed: data.allowed,
+                lockedUntil: date(data.locked_until),
+                locks: data.locks === true,
+                replaceCode: data.replace_code === true
+            };
+        },
+        /** Gives back an attempt Supabase never judged. */
+        async release(email) {
+            await lock('mrhaugen_auth_release', email);
+        },
+        /** Forgets the attempts of an address after a correct code. */
+        async clear(email) {
+            await lock('mrhaugen_auth_clear', email);
+        },
+        /** When the address is locked until, or null when it is not locked. */
+        async lockedUntil(email) {
+            return date(await lock('mrhaugen_auth_locked_until', email));
+        },
+        /**
+         * Replaces the one-time code of an address without sending an email, so
+         * the code someone was guessing at stops working, and returns the new
+         * one. Only for an address that has a user: for an unknown address
+         * Supabase would create one.
+         */
+        async replaceCode(email) {
+            const { data, error } = await admin().auth.admin.generateLink({ type: 'magiclink', email });
+            if (error)
+                throw new Error(`replacing the one-time code failed (${error.code ?? error.status})`);
+            return data.properties?.email_otp ?? null;
+        }
+    };
+}
