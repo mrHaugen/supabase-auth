@@ -9,6 +9,7 @@ let fake: FakeSupabase;
 beforeEach(async () => {
 	fake = await createFakeSupabase();
 	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => setDev(false));
 
@@ -269,9 +270,28 @@ describe('6. too many attempts', () => {
 	test('when the address is locked its code is replaced', async () => {
 		for (let i = 0; i < 5; i++) await wrong();
 
-		expect(fake.callsTo(LINK).length).toBe(1);
 		expect(fake.callsTo(LINK)[0]?.body).toMatchObject({ type: 'magiclink', email: 'kari@example.com' });
 		expect(fake.codes.get('kari@example.com')).not.toBe('123456');
+		expect(console.error).not.toHaveBeenCalled();
+	});
+
+	test('the code of a user who has not confirmed the address is replaced too', async () => {
+		// With email confirmation on, a new user is sent the code of the
+		// confirmation email, which Auth keeps apart from that of a magic link.
+		fake.state.confirmation = true;
+		await send('new@example.com', { newUsers: 'all' });
+		expect(fake.users.get('new@example.com')?.confirmed).toBe(false);
+		expect(fake.confirmationCodes.get('new@example.com')).toBe('123456');
+
+		for (let i = 0; i < 5; i++) await wrong('new@example.com');
+		const { result } = await verify('new@example.com', '123456');
+
+		expect(fake.confirmationCodes.get('new@example.com')).not.toBe('123456');
+		expect(fake.codes.get('new@example.com')).not.toBe('123456');
+		expect(result).toMatchObject({ error: 'locked' });
+		// Replacing the code gave the user no password and confirmed nothing.
+		expect(fake.users.get('new@example.com')?.confirmed).toBe(false);
+		expect(console.error).not.toHaveBeenCalled();
 	});
 
 	test('locking an unknown address makes no user and replaces no code', async () => {
@@ -347,6 +367,19 @@ describe('8. the code is logged only locally', () => {
 		expect(logged()).toHaveLength(1);
 		expect(logged()[0]).toContain(code);
 		expect(logged()[0]).toContain('kari@example.com');
+	});
+
+	test('the logged code signs in a user who has not confirmed the address', async () => {
+		setDev(true);
+		fake.state.confirmation = true;
+
+		await send('new@example.com', { newUsers: 'all' }, makeHandle({ url: LOCAL }));
+
+		const code = /: (\d{6})$/.exec(logged()[0] ?? '')?.[1];
+		expect(logged()).toHaveLength(1);
+		expect(fake.confirmationCodes.get('new@example.com')).not.toBe('123456');
+		const done = await verify('new@example.com', code ?? '', { afterLogin: '/app' }, { handle: makeHandle({ url: LOCAL }) });
+		expect(done.redirectedTo).toBe('/app');
 	});
 
 	test.each([

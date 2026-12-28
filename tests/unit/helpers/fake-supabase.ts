@@ -36,7 +36,13 @@ async function sign(key: SigningKey, claims: Record<string, unknown>): Promise<s
 	return `${head}.${body}.${b64url(new Uint8Array(signature))}`;
 }
 
-export type FakeUser = { id: string; email: string | null; isAnonymous?: boolean };
+export type FakeUser = {
+	id: string;
+	email: string | null;
+	isAnonymous?: boolean;
+	/** False for a user who has not confirmed the address yet (email confirmation is on). */
+	confirmed?: boolean;
+};
 type Behaviour =
 	| 'ok'
 	| 'unknown'
@@ -64,7 +70,10 @@ export async function createFakeSupabase() {
 	const otherKey = await forgersKey;
 
 	const users = new Map<string, FakeUser>(); // by email
-	const codes = new Map<string, string>(); // by email
+	const codes = new Map<string, string>(); // by email: the code of the magic link email
+	// By email: the code of the confirmation email. Auth keeps the two apart,
+	// and a user who has not confirmed the address may hold both.
+	const confirmationCodes = new Map<string, string>();
 	// What a refresh keeps of a session: the user and how the session began.
 	const refreshTokens = new Map<string, { user: FakeUser; amr: unknown }>();
 	const lock = new Map<string, LockRow>();
@@ -78,6 +87,8 @@ export async function createFakeSupabase() {
 		tokenBlips: 0,
 		/** Fetching the project's public keys. */
 		jwks: 'ok' as Behaviour,
+		/** Whether the project asks new users to confirm the address (`enable_confirmations`). */
+		confirmation: false,
 		logout: 'ok' as Behaviour,
 		lockRpc: 'ok' as Behaviour,
 		now: () => Date.now()
@@ -216,8 +227,10 @@ export async function createFakeSupabase() {
 			if (behaviour === 'serverError') return json({ code: 500, error_code: 'unexpected_failure', msg: 'smtp' }, 500);
 			if (behaviour === 'unknown')
 				return json({ code: 422, error_code: 'otp_disabled', msg: 'Signups not allowed for otp' }, 422);
-			if (!known) addUser(email);
-			codes.set(email, '123456');
+			// With confirmation on, a new user is made unconfirmed.
+			const user = users.get(email) ?? addUser(email, { confirmed: !state.confirmation });
+			if (user.confirmed === false) confirmationCodes.set(email, '123456');
+			else codes.set(email, '123456');
 			return json({});
 		}
 
@@ -227,10 +240,13 @@ export async function createFakeSupabase() {
 				return json({ code: 429, error_code: 'over_request_rate_limit', msg: 'slow down' }, 429);
 			const email = String(body.email);
 			const user = users.get(email);
-			if (!user || codes.get(email) !== body.token) {
+			// As Auth does for `type: 'email'`: the code of either email is taken.
+			const slot = [confirmationCodes, codes].find((held) => held.get(email) === body.token);
+			if (!user || !slot) {
 				return json({ code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' }, 403);
 			}
-			codes.delete(email);
+			slot.delete(email);
+			user.confirmed = true;
 			return json(await sessionFor(user));
 		}
 
@@ -266,9 +282,19 @@ export async function createFakeSupabase() {
 		if (path === '/auth/v1/admin/generate_link') {
 			if (!isSecret) return json({ code: 403, error_code: 'not_admin', msg: 'forbidden' }, 403);
 			const email = String(body.email);
+			const code = String(100000 + nextId++);
+			if (body.type === 'signup') {
+				// As Auth does: refused for a user who has confirmed; for one who has
+				// not, a new confirmation code and nothing else (the password is not set).
+				const user = users.get(email) ?? addUser(email, { confirmed: false });
+				if (user.confirmed !== false) {
+					return json({ code: 422, error_code: 'email_exists', msg: 'already registered' }, 422);
+				}
+				confirmationCodes.set(email, code);
+				return json({ action_link: 'https://link.invalid', email_otp: code, hashed_token: 'h' });
+			}
 			// As Auth does: a magic link for an address without a user makes the user.
 			if (!users.has(email)) addUser(email);
-			const code = String(100000 + nextId++);
 			codes.set(email, code);
 			return json({ action_link: 'https://link.invalid', email_otp: code, hashed_token: 'h' });
 		}
@@ -295,6 +321,7 @@ export async function createFakeSupabase() {
 		state,
 		users,
 		codes,
+		confirmationCodes,
 		lock,
 		calls,
 		fetchMock,

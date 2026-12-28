@@ -88,8 +88,22 @@ export function createSecretApi(url: string, secretKey: string) {
 		 * Supabase would create one.
 		 */
 		async replaceCode(email: string): Promise<string | null> {
+			const failed = (error: { code?: string; status?: number }) =>
+				new Error(`replacing the one-time code failed (${error.code ?? error.status})`);
+
 			const { data, error } = await admin().auth.admin.generateLink({ type: 'magiclink', email });
-			if (error) throw new Error(`replacing the one-time code failed (${error.code ?? error.status})`);
+			if (error) throw failed(error);
+
+			// A user who has not confirmed the address was sent the code of the
+			// confirmation email, which Auth keeps apart from the one just
+			// replaced. A sign-up link replaces that one. Auth wants a password
+			// with it: for a user that exists it is never set, and nobody keeps
+			// it. For a user who has confirmed, Auth says the address is taken,
+			// and there is no such code to replace.
+			const password = `Aa1!${crypto.randomUUID()}`;
+			const confirmation = await admin().auth.admin.generateLink({ type: 'signup', email, password });
+			if (confirmation.error && confirmation.error.code !== 'email_exists') throw failed(confirmation.error);
+
 			return data.properties?.email_otp ?? null;
 		}
 	};
