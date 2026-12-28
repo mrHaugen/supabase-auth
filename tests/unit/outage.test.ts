@@ -47,7 +47,8 @@ async function expired(ago = 3600): Promise<Cookie[]> {
 const handle = () => makeHandle({ siteHint: {} });
 const guarded = () => sequence(handle(), protect({ groups: ['(app)'] }));
 const PAGE = { url: 'https://app.test/app/orders?page=2', routeId: '/(app)/app/orders' };
-const status = (thrown: unknown) => (isHttpError(thrown) ? thrown.status : isRedirect(thrown) ? thrown.location : thrown);
+const status = (thrown: unknown) =>
+	isHttpError(thrown) ? thrown.status : isRedirect(thrown) ? thrown.location : thrown;
 const depends = () => {};
 
 describe.each([
@@ -137,13 +138,23 @@ describe.each([
 describe('an outage is told apart from a refusal', () => {
 	test('a refresh token Supabase refuses is still a sign-out: to login, cookies and hint gone', async () => {
 		const [session, hint] = [(await expired()).slice(0, -1), { name: 'signed_in', value: '1' }];
-		const stored = JSON.parse(Buffer.from(session.map((c) => c.value).join('').slice(7), 'base64url').toString());
+		const stored = JSON.parse(
+			Buffer.from(
+				session
+					.map((c) => c.value)
+					.join('')
+					.slice(7),
+				'base64url'
+			).toString()
+		);
 		const cookies = [...fake.cookiesFor({ ...stored, refresh_token: 'used-up' }), hint];
 
 		const { thrown, written, jar } = await answered(request(guarded(), { ...PAGE, cookies }));
 
 		expect(status(thrown)).toBe('/login?next=%2Fapp%2Forders%3Fpage%3D2');
-		expect(written.filter(({ name }) => name.startsWith('sb-')).every(({ options }) => options.maxAge === 0)).toBe(true);
+		expect(written.filter(({ name }) => name.startsWith('sb-')).every(({ options }) => options.maxAge === 0)).toBe(
+			true
+		);
 		expect([...jar.keys()]).toEqual([]);
 	});
 

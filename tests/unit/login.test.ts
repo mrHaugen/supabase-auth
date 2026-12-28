@@ -477,7 +477,12 @@ describe('8. the code is logged only locally', () => {
 		const code = /: (\d{6})$/.exec(logged()[0] ?? '')?.[1];
 		expect(logged()).toHaveLength(1);
 		expect(fake.confirmationCodes.get('new@example.com')).not.toBe('123456');
-		const done = await verify('new@example.com', code ?? '', { afterLogin: '/app' }, { handle: makeHandle({ url: LOCAL }) });
+		const done = await verify(
+			'new@example.com',
+			code ?? '',
+			{ afterLogin: '/app' },
+			{ handle: makeHandle({ url: LOCAL }) }
+		);
 		expect(done.redirectedTo).toBe('/app');
 	});
 

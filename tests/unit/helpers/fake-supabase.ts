@@ -44,14 +44,7 @@ export type FakeUser = {
 	confirmed?: boolean;
 };
 type Behaviour =
-	| 'ok'
-	| 'unknown'
-	| 'rateLimited'
-	| 'projectLimit'
-	| 'notAuthorized'
-	| 'serverError'
-	| 'unreachable'
-	| 'hang';
+	'ok' | 'unknown' | 'rateLimited' | 'projectLimit' | 'notAuthorized' | 'serverError' | 'unreachable' | 'hang';
 type LockRow = { attempts: number; lockedUntil: number | null; lastAttemptAt: number };
 
 const json = (body: unknown, status = 200) =>
