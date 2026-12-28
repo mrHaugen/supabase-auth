@@ -80,3 +80,16 @@ export async function signInAnonymously(context, options) {
     await give(context);
     return data.session;
 }
+/**
+ * Gives the browser context a session started with a password, to test that
+ * it is refused. The user must exist with that password
+ * (`auth.admin.createUser({ email, password, email_confirm: true })`).
+ */
+export async function signInWithPassword(context, options) {
+    const { client, give } = cookieClient(options);
+    const { data, error } = await client.auth.signInWithPassword({ email: options.email, password: options.password });
+    if (error || !data.session)
+        throw new Error(`Could not sign in ${options.email} with a password: ${error?.message}`);
+    await give(context);
+    return data.session;
+}

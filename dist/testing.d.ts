@@ -37,4 +37,13 @@ export declare function signIn(context: CookieContext, options: SignInOptions & 
 }): Promise<import("@supabase/supabase-js").AuthSession>;
 /** Gives the browser context an anonymous session (`signInAnonymously`), to test that it is refused. */
 export declare function signInAnonymously(context: CookieContext, options: SignInOptions): Promise<import("@supabase/supabase-js").AuthSession>;
+/**
+ * Gives the browser context a session started with a password, to test that
+ * it is refused. The user must exist with that password
+ * (`auth.admin.createUser({ email, password, email_confirm: true })`).
+ */
+export declare function signInWithPassword(context: CookieContext, options: SignInOptions & {
+    email: string;
+    password: string;
+}): Promise<import("@supabase/supabase-js").AuthSession>;
 export {};
