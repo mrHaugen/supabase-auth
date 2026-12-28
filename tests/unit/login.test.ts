@@ -191,6 +191,105 @@ describe('5. no disclosure of accounts', () => {
 	});
 });
 
+describe('the server says when no code was sent', () => {
+	const warnings = () => vi.mocked(console.warn).mock.calls.map((args) => args.join(' '));
+	const everythingLogged = () =>
+		[console.warn, console.error, console.log].flatMap((fn) => vi.mocked(fn).mock?.calls ?? []).join(' ');
+
+	test.each([
+		['the limit for one address', 'rateLimited', 'over_email_send_rate_limit (429)'],
+		['the limit for the whole project', 'projectLimit', 'over_email_send_rate_limit (429)'],
+		['an address Supabase will not send to', 'notAuthorized', 'email_address_not_authorized (400)'],
+		// auth-js passes on no error code for a 5xx, only the status.
+		['a failure to send', 'serverError', 'unknown (500)']
+	] as const)('%s: a warning with the error code of Supabase, never the address', async (_name, behaviour, code) => {
+		fake.addUser('kari@example.com');
+		fake.state.otp.set('kari@example.com', behaviour);
+
+		const answer = await send('kari@example.com');
+
+		expect(answer).toEqual({ ok: true, email: 'kari@example.com' });
+		expect(warnings()).toEqual([`[supabase-auth] no code was sent: ${code}`]);
+		expect(everythingLogged()).not.toContain('kari');
+	});
+
+	test('sign-ups turned off in the project is said too, when the app lets everyone in', async () => {
+		// With `newUsers: 'all'` the app asks Supabase to make the user.
+		fake.state.otp.set('new@example.com', 'unknown');
+
+		await send('new@example.com', { newUsers: 'all' });
+
+		expect(warnings()).toEqual(['[supabase-auth] no code was sent: otp_disabled (422)']);
+	});
+
+	test('nothing is said for what is no fault: a code that was sent, an address without a user, one not on the list', async () => {
+		fake.addUser('kari@example.com');
+
+		await send('kari@example.com');
+		await send('unknown@example.com', { newUsers: 'invited' });
+		await send('refused@example.com', { newUsers: () => false });
+
+		expect(warnings()).toEqual([]);
+	});
+
+	test('an error code that is not a plain word is not written out', async () => {
+		fake.addUser('kari@example.com');
+		// The lock is asked first; the next answer is the one for sending the code.
+		fake.fetchMock.mockImplementationOnce(async () => Response.json(null));
+		fake.fetchMock.mockImplementationOnce(async () =>
+			Response.json({ code: 400, error_code: 'kari@example.com is strange', msg: 'x' }, { status: 400 })
+		);
+
+		await send('kari@example.com');
+
+		expect(warnings().at(-1)).toBe('[supabase-auth] no code was sent: unknown (400)');
+		expect(everythingLogged()).not.toContain('kari');
+	});
+});
+
+describe('the page is told to try again only when that tells nothing about accounts', () => {
+	const tryAgain = (email: string) => ({ ok: false, error: 'tryAgain', email });
+	const sent = (email: string) => ({ ok: true, email });
+
+	test("with newUsers: 'all', the email limit of the whole project is told", async () => {
+		fake.addUser('known@example.com');
+		fake.state.otp.set('known@example.com', 'projectLimit');
+		fake.state.otp.set('new@example.com', 'projectLimit');
+
+		const known = await send('known@example.com', { newUsers: 'all' });
+		const unknown = await send('new@example.com', { newUsers: 'all' });
+
+		expect(known).toEqual(tryAgain('known@example.com'));
+		expect(unknown).toEqual(tryAgain('new@example.com'));
+	});
+
+	test("with newUsers: 'all', the limit for one address is not told: it says someone just asked for it", async () => {
+		fake.addUser('known@example.com');
+		fake.state.otp.set('known@example.com', 'rateLimited');
+
+		expect(await send('known@example.com', { newUsers: 'all' })).toEqual(sent('known@example.com'));
+	});
+
+	test.each([
+		['only invited users', 'invited' as const],
+		["the app's own list", () => true]
+	])('with %s the project limit is not told: an address that is not let in never meets it', async (_name, newUsers) => {
+		fake.addUser('known@example.com');
+		fake.state.otp.set('known@example.com', 'projectLimit');
+
+		expect(await send('known@example.com', { newUsers })).toEqual(sent('known@example.com'));
+		// The answer an address without a user, or one off the list, gets all along.
+		expect(await send('unknown@example.com', { newUsers: 'invited' })).toEqual(sent('unknown@example.com'));
+	});
+
+	test("with newUsers: 'all', any other answer of Supabase stays on the server", async () => {
+		for (const behaviour of ['notAuthorized', 'serverError', 'unknown'] as const) {
+			fake.state.otp.set('new@example.com', behaviour);
+			expect(await send('new@example.com', { newUsers: 'all' }), behaviour).toEqual(sent('new@example.com'));
+		}
+	});
+});
+
 describe('6. too many attempts', () => {
 	const wrong = (email = 'kari@example.com') => verify(email, '000000');
 

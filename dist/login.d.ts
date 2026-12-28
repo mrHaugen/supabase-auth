@@ -43,7 +43,12 @@ export type VerifyCodeOptions = {
 /**
  * Sends a one-time code. The answer is the same whether a code went out or
  * not, so the page does not tell who has an account: `{ ok: true }` for an
- * address that is unknown, not on the app's list, or rate limited.
+ * address that is unknown, not on the app's list, or rate limited. When
+ * Supabase refuses to send, the server logs a warning with its error code.
+ *
+ * `tryAgain` is answered when Supabase cannot be reached, and, with
+ * `newUsers: 'all'`, when the whole project has reached its email limit:
+ * neither tells anything about the address.
  *
  * ```ts
  * export const requestCode = form(sendCode.schema, sendCode({ newUsers: 'invited' }));

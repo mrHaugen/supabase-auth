@@ -55,9 +55,34 @@ function log(message, error) {
     console.error(`[supabase-auth] ${message}: ${reason}`);
 }
 /**
+ * Says in the server's log that Supabase sent no code, with its error code
+ * and status. Never its message, which can name the address.
+ */
+function warnNotSent(error) {
+    const code = /^[a-z0-9_]{1,64}$/i.test(error.code ?? '') ? error.code : 'unknown';
+    console.warn(`[supabase-auth] no code was sent: ${code} (${error.status})`);
+}
+/**
+ * Whether the whole project has sent all the email it may this hour. Auth
+ * answers 429 `over_email_send_rate_limit` for this and for the wait between
+ * two emails to one address; only the message tells them apart:
+ * «email rate limit exceeded» against «For security purposes, you can only
+ * request this after 19 seconds.» (Auth 2.197).
+ */
+function projectEmailLimit(error) {
+    return (error.status === 429 &&
+        error.code === 'over_email_send_rate_limit' &&
+        /^email rate limit exceeded\.?$/i.test(error.message?.trim() ?? ''));
+}
+/**
  * Sends a one-time code. The answer is the same whether a code went out or
  * not, so the page does not tell who has an account: `{ ok: true }` for an
- * address that is unknown, not on the app's list, or rate limited.
+ * address that is unknown, not on the app's list, or rate limited. When
+ * Supabase refuses to send, the server logs a warning with its error code.
+ *
+ * `tryAgain` is answered when Supabase cannot be reached, and, with
+ * `newUsers: 'all'`, when the whole project has reached its email limit:
+ * neither tells anything about the address.
  *
  * ```ts
  * export const requestCode = form(sendCode.schema, sendCode({ newUsers: 'invited' }));
@@ -102,10 +127,16 @@ export function sendCode(options) {
             // Every address is asked to try again when Supabase cannot be reached.
             if (notReached(error))
                 return failed(email, 'tryAgain');
+            // An address without a user, when only users that exist get a code:
+            // nothing went wrong. Everything else is worth knowing on the server.
+            const noSuchUser = newUsers === 'invited' && error.code === 'otp_disabled';
+            if (!noSuchUser)
+                warnNotSent(error);
+            // When everyone gets a code, the project's limit meets every address alike.
+            if (newUsers === 'all' && projectEmailLimit(error))
+                return failed(email, 'tryAgain');
             // Anything Supabase says about this address (no such user, too many
             // codes, a failure to send) stays on the server.
-            if (error.status && error.status >= 500)
-                log('Supabase could not send a code', error);
             return sent;
         }
         if (showsCodeInLog(context.url)) {
