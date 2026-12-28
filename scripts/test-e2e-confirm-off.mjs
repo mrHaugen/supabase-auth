@@ -14,7 +14,7 @@ const run = (command, args, env = process.env) =>
 const stack = (command, env) => run('node', ['scripts/stack.mjs', command], env);
 
 const wasRunning = stackRunning();
-let status = 1;
+let status;
 try {
 	if (wasRunning && stack('stop') !== 0) throw new Error('The stack did not stop.');
 	// The CLI reads this in place of `enable_confirmations` in config.toml.
