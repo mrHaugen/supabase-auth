@@ -316,7 +316,7 @@ describe('9. anonymous users are refused by default', () => {
 	test('optionalUser and the layout data do not count an anonymous session as a user', async () => {
 		const { result } = await request(makeHandle(), { cookies: anonymous }, () => ({
 			user: optionalUser(),
-			data: load()
+			data: load({ depends: () => {} })
 		}));
 
 		expect(result).toEqual({ user: null, data: { user: null } });
@@ -342,15 +342,28 @@ describe('9. anonymous users are refused by default', () => {
 });
 
 describe('2. no cookies or tokens in page data', () => {
+	const depends = () => {};
+
 	test('the layout data holds the id and the address, nothing else', async () => {
-		const { result } = await request(makeHandle(), { cookies: signedIn }, () => load());
+		const { result } = await request(makeHandle(), { cookies: signedIn }, () => load({ depends }));
 
 		expect(result).toEqual({ user: { id: userId, email: 'kari@example.com' } });
 	});
 
 	test('the layout data of a visitor is null', async () => {
-		const { result } = await request(makeHandle(), {}, () => load());
+		const { result } = await request(makeHandle(), {}, () => load({ depends }));
 
 		expect(result).toEqual({ user: null });
+	});
+});
+
+describe('the layout data follows the session', () => {
+	test("the load depends on 'supabase:auth', so invalidating that asks the server again who is signed in", async () => {
+		const dependencies: string[] = [];
+		const event = { depends: (...names: string[]) => void dependencies.push(...names) };
+
+		await request(makeHandle(), { cookies: signedIn }, () => load(event));
+
+		expect(dependencies).toEqual(['supabase:auth']);
 	});
 });

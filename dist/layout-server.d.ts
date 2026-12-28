@@ -2,6 +2,10 @@ export type LayoutUser = {
     id: string;
     email: string | null;
 };
-export declare function load(): {
+type ServerLoadEvent = {
+    depends: (...dependencies: string[]) => void;
+};
+export declare function load(event: ServerLoadEvent): {
     user: LayoutUser | null;
 };
+export {};

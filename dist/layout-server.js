@@ -5,7 +5,9 @@
 // It gives the page who is signed in and nothing more: no cookie and no
 // token ever goes into page data.
 import { optionalUser } from './user.js';
-export function load() {
+export function load(event) {
+    // `invalidate('supabase:auth')` asks the server again who is signed in.
+    event.depends('supabase:auth');
     const auth = optionalUser();
     return { user: auth ? { id: auth.userId, email: auth.email } : null };
 }

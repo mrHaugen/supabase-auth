@@ -8,7 +8,11 @@ import { optionalUser } from './user.js';
 
 export type LayoutUser = { id: string; email: string | null };
 
-export function load(): { user: LayoutUser | null } {
+type ServerLoadEvent = { depends: (...dependencies: string[]) => void };
+
+export function load(event: ServerLoadEvent): { user: LayoutUser | null } {
+	// `invalidate('supabase:auth')` asks the server again who is signed in.
+	event.depends('supabase:auth');
 	const auth = optionalUser();
 	return { user: auth ? { id: auth.userId, email: auth.email } : null };
 }
