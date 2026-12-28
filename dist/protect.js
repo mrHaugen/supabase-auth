@@ -1,10 +1,11 @@
-import { redirect } from '@sveltejs/kit';
+import { error, redirect } from '@sveltejs/kit';
 import { getContext } from './context.js';
 import { loginUrl, pageOf } from './safe-next.js';
 import { allowed } from './user.js';
 /**
  * Sends a visitor who asks for a page in one of the groups to the login page,
- * before any `load` runs. Put it after `supabaseAuth()` in `sequence`.
+ * before any `load` runs. Put it after `supabaseAuth()` in `sequence`. While
+ * Supabase cannot say who the visitor is, the page is answered 503.
  *
  * It decides from the route SvelteKit matched for the address. A remote call
  * has no such route: the page it names is a header the caller writes. So
@@ -20,6 +21,9 @@ export function protect(options) {
         if (isProtected) {
             const context = getContext(event);
             if (!allowed(context, options)) {
+                // An outage is not a sign-out: the visitor may well be signed in.
+                if (context.unavailable)
+                    error(503, 'Service Unavailable');
                 redirect(303, loginUrl(context.loginPath, pageOf(event.url)));
             }
         }

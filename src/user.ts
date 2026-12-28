@@ -35,7 +35,8 @@ function currentPage(event: RequestEvent): string | null {
 /**
  * The signed-in user, or null when nobody is signed in. A session started in
  * a way the app does not accept counts as nobody, and so does an anonymous
- * user unless `allowAnonymous` is set.
+ * user unless `allowAnonymous` is set. Null also while Supabase cannot say
+ * who this is.
  */
 export function optionalUser(options?: GuardOptions): Auth | null {
 	return allowed(getContext(getRequestEvent()), options);
@@ -44,7 +45,8 @@ export function optionalUser(options?: GuardOptions): Auth | null {
 /**
  * The signed-in user. Without one: a page is redirected to the login page,
  * and a remote call is answered 401. A remote call is never judged by the
- * page it says it comes from, which the caller controls.
+ * page it says it comes from, which the caller controls. While Supabase
+ * cannot say who this is, both are answered 503.
  */
 export function requireUser(options?: GuardOptions): Auth {
 	const event = getRequestEvent();
@@ -52,8 +54,12 @@ export function requireUser(options?: GuardOptions): Auth {
 	const auth = allowed(context, options);
 	if (auth) return auth;
 
+	if (context.unavailable) {
+		if (event.isRemoteRequest) context.refusedRemoteCall = 503;
+		error(503, 'Service Unavailable');
+	}
 	if (event.isRemoteRequest) {
-		context.refusedRemoteCall = true;
+		context.refusedRemoteCall = 401;
 		error(401, 'Unauthorized');
 	}
 	redirect(303, loginUrl(context.loginPath, currentPage(event)));

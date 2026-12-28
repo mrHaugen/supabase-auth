@@ -6,7 +6,8 @@ export type ProtectOptions = GuardOptions & {
 };
 /**
  * Sends a visitor who asks for a page in one of the groups to the login page,
- * before any `load` runs. Put it after `supabaseAuth()` in `sequence`.
+ * before any `load` runs. Put it after `supabaseAuth()` in `sequence`. While
+ * Supabase cannot say who the visitor is, the page is answered 503.
  *
  * It decides from the route SvelteKit matched for the address. A remote call
  * has no such route: the page it names is a header the caller writes. So

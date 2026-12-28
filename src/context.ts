@@ -17,8 +17,10 @@ export type RequestContext = {
 	readonly auth: Auth | null;
 	/** Whether the way the session was started is one the app accepts. */
 	readonly accepted: boolean;
-	/** Set when a remote call was refused, so the hook can answer 401. */
-	refusedRemoteCall: boolean;
+	/** True when Supabase could not say who this is: nobody is let in, nobody is signed out. */
+	readonly unavailable: boolean;
+	/** The status a remote call was refused with, so the hook can answer with it too. */
+	refusedRemoteCall: false | 401 | 503;
 };
 
 // Keyed by `event.locals`: SvelteKit hands remote functions a copy of the

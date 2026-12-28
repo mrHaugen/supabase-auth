@@ -3,10 +3,12 @@ import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { setContext, type RequestContext } from './context.js';
 import { clearSiteHint, hasAuthCookie, isSignedInHint, sessionCookieOptions } from './cookies.js';
+import { patientFetch } from './refresh.js';
 import { createSecretApi } from './secret.js';
 import type { Auth, AuthLocals, SupabaseAuthOptions } from './types.js';
 
 type Claims = Record<string, unknown>;
+type SessionCookie = { name: string; value: string; options: Record<string, unknown> };
 
 /**
  * The ways to start a session that take something Supabase sent to the
@@ -55,19 +57,39 @@ function authOf(claims: Claims): Auth | null {
 }
 
 /**
+ * Whether Supabase failed to answer, as opposed to answering no: the network
+ * or a 5xx (auth-js calls both retryable), a rate limit, or an answer that is
+ * not Auth's own. A token Supabase refuses comes back as a 4xx from Auth.
+ */
+function isOutage(error: { name?: string; status?: number }): boolean {
+	const status = error.status ?? 0;
+	return (
+		error.name === 'AuthRetryableFetchError' || error.name === 'AuthUnknownError' || status === 429 || status >= 500
+	);
+}
+
+const NOBODY = { claims: null, unavailable: false };
+const UNAVAILABLE = { claims: null, unavailable: true };
+
+/**
  * Who the request is, from the signature of its access token. getClaims()
  * checks the token against the project's public keys (or asks Supabase when
  * the project signs with a shared secret) and refreshes a token that has run
- * out. What the cookie says about the user is never read. Anything that goes
- * wrong means nobody is signed in.
+ * out. What the cookie says about the user is never read. A token that is
+ * not verified means nobody is signed in, also when the reason is that
+ * Supabase could not be asked: that is told apart, never trusted.
  */
-async function identify(supabase: AuthLocals['supabase'], event: RequestEvent): Promise<Claims | null> {
-	if (!hasAuthCookie(event.cookies)) return null;
+async function identify(
+	supabase: AuthLocals['supabase'],
+	event: RequestEvent
+): Promise<{ claims: Claims | null; unavailable: boolean }> {
+	if (!hasAuthCookie(event.cookies)) return NOBODY;
 	try {
 		const { data, error } = await supabase.auth.getClaims();
-		return error || !data ? null : data.claims;
+		if (error) return isOutage(error) ? UNAVAILABLE : NOBODY;
+		return data ? { claims: data.claims, unavailable: false } : NOBODY;
 	} catch {
-		return null;
+		return NOBODY;
 	}
 }
 
@@ -89,22 +111,23 @@ function withHeader(response: Response, name: string, value: string): Response {
 
 /**
  * SvelteKit answers a failed remote call with HTTP 200 and the error in the
- * body. When the call was refused for want of a sign-in, the status says so
- * too. The body is unchanged, and SvelteKit's client reads it the same way.
+ * body. When the call was refused for want of a sign-in (401), or because
+ * Supabase could not say who is calling (503), the status says so too. The
+ * body is unchanged, and SvelteKit's client reads it the same way.
  */
-async function withUnauthorizedStatus(response: Response): Promise<Response> {
+async function withRefusalStatus(response: Response, status: 401 | 503): Promise<Response> {
 	if (response.status !== 200) return response;
 	const body = await response.text();
 	let refused = false;
 	try {
 		const parsed = JSON.parse(body);
-		refused = parsed?.type === 'error' && parsed.error?.status === 401;
+		refused = parsed?.type === 'error' && parsed.error?.status === status;
 	} catch {
 		// not the answer of a remote call: left as it is
 	}
 	return new Response(body, {
-		status: refused ? 401 : response.status,
-		statusText: refused ? 'Unauthorized' : response.statusText,
+		status: refused ? status : response.status,
+		statusText: refused ? (status === 401 ? 'Unauthorized' : 'Service Unavailable') : response.statusText,
 		headers: response.headers
 	});
 }
@@ -134,21 +157,31 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 		}
 
 		let wroteSessionCookie = false;
+		const write = (cookies: SessionCookie[]) => {
+			for (const { name, value, options: fromSupabase } of cookies) {
+				// Ours last, and never a Domain: the session stays on this host.
+				event.cookies.set(name, value, { ...fromSupabase, ...cookieOptions(), domain: undefined });
+			}
+			wroteSessionCookie ||= cookies.length > 0;
+		};
+		// While the hook finds out who this is, what the client wants to write waits.
+		let held: SessionCookie[] | null = [];
 		const supabase = createServerClient<Database>(url, publishableKey, {
+			global: { fetch: patientFetch() },
 			cookieOptions: cookieOptions(),
 			cookies: {
 				getAll: () => event.cookies.getAll(),
-				setAll: (cookies) => {
-					for (const { name, value, options: fromSupabase } of cookies) {
-						// Ours last, and never a Domain: the session stays on this host.
-						event.cookies.set(name, value, { ...fromSupabase, ...cookieOptions(), domain: undefined });
-					}
-					wroteSessionCookie ||= cookies.length > 0;
-				}
+				setAll: (cookies) => (held ? void held.push(...cookies) : write(cookies))
 			}
 		});
 
-		const claims = await identify(supabase as AuthLocals['supabase'], event);
+		const { claims, unavailable } = await identify(supabase as AuthLocals['supabase'], event);
+		const waiting = held;
+		held = null;
+		// auth-js drops a session it could not refresh when the answer was a
+		// rate limit. That is an outage, not a sign-out: the browser keeps its cookies.
+		if (!unavailable) write(waiting);
+
 		const auth = claims && authOf(claims);
 		const accepted = auth !== null && accepts(signInMethods(claims?.amr));
 		const locals = event.locals as AuthLocals<Database>;
@@ -164,13 +197,16 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 			secret,
 			auth,
 			accepted,
+			unavailable,
 			refusedRemoteCall: false
 		};
 		setContext(event, context);
 
 		// A hint left behind by a session that has ended, or beside one that does not count.
 		const signedIn = auth !== null && (accepted || auth.isAnonymous);
-		if (!signedIn && siteHint && isSignedInHint(event.cookies)) clearSiteHint(event.cookies, siteHint);
+		if (!signedIn && !unavailable && siteHint && isSignedInHint(event.cookies)) {
+			clearSiteHint(event.cookies, siteHint);
+		}
 
 		let response = await resolve(event);
 
@@ -179,7 +215,7 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 		// answers it itself, with a status no shared cache keeps.)
 		if (wroteSessionCookie) response = withHeader(response, 'cache-control', 'private, no-store');
 		if (context.refusedRemoteCall && event.isRemoteRequest) {
-			response = await withUnauthorizedStatus(response);
+			response = await withRefusalStatus(response, context.refusedRemoteCall);
 		}
 		return response;
 	};
