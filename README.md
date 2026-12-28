@@ -4,16 +4,17 @@ Sign-in with Supabase for SvelteKit 3 apps. It answers one question: who is this
 roles, onboarding, pages and texts stay in the app.
 
 - Identity comes from the signature of the access token (`getClaims()`), never from what the cookie says.
+- Only a session that proves the mailbox counts: one started with a code or a link Supabase sent to the address.
 - Session cookies are `httpOnly` unless the app asks for a client in the browser.
 - Sign-in with a one-time code by email, with a lock after five wrong codes.
 - Guards for pages and for remote functions, a safe `next`, and a sign-out that cleans up.
 
-Version 0.1.0. The API may change before 1.0.
+Version 0.2.0. The API may change before 1.0. `CHANGELOG.md` says what an app on 0.1.0 must change.
 
 ## Install
 
 ```sh
-pnpm add github:mrHaugen/supabase-auth#v0.1.0 @supabase/supabase-js
+pnpm add github:mrHaugen/supabase-auth#v0.2.0 @supabase/supabase-js
 ```
 
 It needs `@sveltejs/kit` 3 with remote functions turned on (`experimental: { remoteFunctions: true }` in the
@@ -47,13 +48,16 @@ import type { AuthLocals } from '@mrhaugen/supabase-auth';
 
 declare global {
 	namespace App {
+		// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- it only extends
 		interface Locals extends AuthLocals<Database> {}
 	}
 }
 ```
 
 `locals.supabase` is the Supabase client of the request. `locals.auth` is null or
-`{ userId, email, signedInAt, signedInWith, isAnonymous }`, all from verified claims.
+`{ userId, email, signedInAt, signedInWith, isAnonymous }`: what the verified token says, also for a session that does
+not count (see [Which sessions count](#which-sessions-count)). Whether someone is signed in is a question for
+`requireUser()` and `optionalUser()`.
 
 **2. The layout.** `data.user` is `{ id, email }` or null. No cookie or token goes into page data.
 
@@ -79,6 +83,27 @@ export const checkCode = form(verifyCode.schema, verifyCode({ afterLogin: '/app'
 The fields are `email` for the first form, and `email` and `code` for the second. `test-app/src/routes/login` has a
 page that uses them.
 
+The first form answers `{ ok: true }` whether a code went out or not, so the page tells nothing about accounts. When
+Supabase sent none, the server logs a warning with Supabase's error code, never the address. `tryAgain` is answered
+when Supabase cannot be reached and, with `newUsers: 'all'`, when the whole project has reached its email limit.
+
+A visitor who is signed in already is sent on by the page itself. Ask `optionalUser()`, not `locals.auth`, which also
+shows sessions the guards refuse and would send such a visitor back and forth:
+
+```ts
+// src/routes/login/+page.server.ts
+import { optionalUser, safeNext } from '@mrhaugen/supabase-auth';
+import { redirect } from '@sveltejs/kit';
+
+export function load({ url }) {
+	if (optionalUser()) redirect(303, safeNext(url.searchParams.get('next'), { fallback: '/app' }));
+}
+```
+
+A remote form keeps its answer for as long as the page's JavaScript lives: a visitor who leaves the login page and
+comes back meets the code step again. Give them a link that loads the page anew:
+`<a href="/login" data-sveltekit-reload>`.
+
 **4. The app's own remote functions.** `protect` covers pages only. A remote call names its page in a header the caller
 writes, so every remote function that needs a sign-in checks for itself and answers 401:
 
@@ -96,12 +121,28 @@ const maybe = optionalUser(); // null when nobody is signed in
 export const signOutForm = form(signOut({ to: '/' })); // POST only
 ```
 
+An endpoint answers for itself too. `requireUser()` would redirect it to the login page, so it asks `optionalUser()`:
+
+```ts
+// src/routes/api/me/+server.ts
+import { optionalUser } from '@mrhaugen/supabase-auth';
+import { error, json } from '@sveltejs/kit';
+
+export function GET() {
+	const user = optionalUser();
+	if (!user) error(401, 'Unauthorized');
+	return json({ email: user.email });
+}
+```
+
 **5. The database.** Copy `supabase/migrations/20261228000000_mrhaugen_auth.sql` from the package into the app's
 migrations (keep or change the timestamp) and apply it as any other migration. It is safe to apply when the objects
 exist. It makes the schema `mrhaugen_auth` and four functions named `mrhaugen_auth_…`, for `service_role` only.
 
-**6. Supabase.** The email template for the magic link must show the code: `{{ .Token }}`. Set `otp_expiry = 600`
-(ten minutes) and sign tokens with an asymmetric key, so they are checked without a request to Supabase.
+**6. Supabase.** Two email templates must show the code, `{{ .Token }}`: the magic link one and the confirm sign-up
+one, which a new user gets while email confirmation is on (the default). Set `otp_expiry = 600` (ten minutes) and sign
+tokens with an asymmetric key, so they are checked without a request to Supabase. With confirmation on, the built-in
+email service sends 2 emails an hour for the whole project: use custom SMTP.
 
 ## Options
 
@@ -112,6 +153,7 @@ exist. It makes the schema `mrhaugen_auth` and four functions named `mrhaugen_au
 | `browserClient`         | `true`: the cookies are readable by scripts, for a Supabase client in the browser. Default `false`: httpOnly. |
 | `siteHint: { domain? }` | Sets `signed_in=1` while someone is signed in, for a website on `domain`. No token, no access.                |
 | `loginPath`             | Default `/login`.                                                                                             |
+| `allowSignInWith`       | Ways to sign in that count besides a code or a link by email: `['password', 'oauth']`, or `'any'`.            |
 
 | Elsewhere                                 |                                                                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -133,6 +175,45 @@ export const load = browserClient<Database>({
 	publishableKey: PUBLIC_SUPABASE_PUBLISHABLE_KEY
 });
 ```
+
+Pages then know the types of `data.user` and `data.supabase` (null on the server). An app whose `+layout.server.ts`
+gives more than `user` names that type: `browserClient<Database, LayoutServerData>(…)`.
+
+The client tells when the session changes in the browser. When it names another user than the server did, the app runs
+the loads again: both layout loads depend on `supabase:auth`. What the client says is a reason to ask the server, never
+the answer.
+
+```svelte
+<!-- src/routes/+layout.svelte -->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { invalidate } from '$app/navigation';
+
+	let { data, children } = $props();
+
+	onMount(() => {
+		const listener = data.supabase?.auth.onAuthStateChange((_event, session) => {
+			if ((session?.user.id ?? null) !== (data.user?.id ?? null)) void invalidate('supabase:auth');
+		});
+		return () => listener?.data.subscription.unsubscribe();
+	});
+</script>
+```
+
+## Which sessions count
+
+By default a session counts only when it was started with something Supabase sent to the address: a one-time code or a
+link from an email. Those are the methods `otp`, `magiclink`, `email/signup`, `invite`, `recovery` and `email_change`
+in the `amr` claim of the token. A password, OAuth or any other way proves something else than reading the mail of the
+address, so `protect`, `requireUser()`, `optionalUser()` and `authed()` treat such a session as nobody, also after its
+token is refreshed. The visitor reaches the login page like anyone else and can sign in with a code.
+
+An app that wants other ways says so: `supabaseAuth({ allowSignInWith: ['password'] })`, or `'any'`.
+`locals.auth.signedInWith` tells how a session was started either way.
+
+**`locals.supabase` carries the session either way**, and so does a client in the browser: Supabase itself takes the
+session as valid. Row level security must therefore not rest on the email address of the token alone. Let it rest on
+the user id, in rows the app wrote for a user it had accepted.
 
 ## The lock
 
@@ -163,6 +244,11 @@ is only ever said after a correct code. Run the migration once per project; the 
 `signOut()` ends the session at Supabase and deletes every `sb-` cookie, also when Supabase does not answer. An access
 token already handed out is valid until it runs out (`jwt_expiry`), as the price of checking it without a request.
 
+An outage is not a sign-out. When a token must be refreshed and Supabase cannot be reached, or answers 5xx or 429, the
+request tries for about a second and then keeps the cookies as they are. The token that ran out is not trusted:
+`protect` and `requireUser()` answer 503, for pages and for remote calls, and `optionalUser()` gives null. A refresh
+token Supabase refuses is a sign-out, as before.
+
 ## Tests
 
 ```ts
@@ -170,7 +256,9 @@ import { signIn } from '@mrhaugen/supabase-auth/testing';
 await signIn(page.context(), { supabaseUrl, publishableKey, secretKey, baseURL, email: 'kari@example.com' });
 ```
 
-It only runs against a local Supabase stack. The commands of this repo are in `CLAUDE.md`.
+An app with `browserClient: true` passes `browserClient: true` here too: the client in the browser must be able to read
+the cookies. `signInWithPassword` and `signInAnonymously` give sessions to show that they are refused. The helpers only
+run against a local Supabase stack. The commands of this repo are in `CLAUDE.md`.
 
 ## Licence
 
