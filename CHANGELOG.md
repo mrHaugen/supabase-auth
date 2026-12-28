@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.3.0
+
+What the next app needs: it is stricter than the package was on four points. Everything new is optional, except two
+changes an app meets without asking: the form that sends a code takes at least 1.5 seconds to answer, and a token
+granted to an OAuth client is nobody.
+
+### Changed
+
+- `sendCode()` answers `{ ok: true }` no sooner than 1500 ms after the form came in, with `newUsers: 'invited'` or a
+  list. An address that got no code was answered at once and one that got an email later, so the time told who has an
+  account. Every way to `{ ok: true }` now takes the same time, also in dev, where the code is written in the log.
+  `answerAfter` changes the time. With `newUsers: 'all'` nothing is held back, and the other answers (`invalidEmail`,
+  `locked`, `tryAgain`) come as before.
+- A token Supabase granted to an OAuth client (the claim `client_id`, or a method named `oauth_provider/…`) is never a
+  sign-in: `locals.auth` is null and every guard sees nobody, also with `allowSignInWith: 'any'` or with the method
+  named in the list. Before, only the default of `allowSignInWith` kept such a token out.
+
+### Added
+
+- `verifyCode({ allow })`: `({ userId, email }) => boolean | Promise<boolean>`, asked after a correct code with the
+  user of the token Supabase answered with, for an access list keyed on the user id. Anything but `true` ends the
+  session, removes the cookies, sets no hint and answers `notAllowed`; if it throws, the same and `tryAgain`. The
+  attempts of the address are cleared either way.
+- `supabaseAuth({ allowNext })`: `(path) => boolean`, which paths a `next` may lead to. `verifyCode`, `safeNext`,
+  `protect` and `requireUser()` follow it. It is asked about a path `safeNext` takes already, as the site routes it,
+  so it can only refuse more.
+- `sendCode({ answerAfter })`: the least time before `{ ok: true }` is answered, in milliseconds.
+- The types `AllowNext` and `SignedIn`.
+- README: the two error pages an app needs (`src/error.html` for the 503 of `protect`), where the app's own hooks
+  stand and what they do not see, `otp` as the method of a code by SMS too, OAuth client tokens.
+
+### An app on 0.2.0
+
+1. Install `#v0.3.0`. The migration has not changed.
+2. Nothing must change in the code. Check that the login page shows that it is working while the first form waits:
+   it now takes 1.5 seconds. Tests that send a code get slower by that; `sendCode({ answerAfter: 0 })` in a test
+   build takes the wait away.
+3. `safeNext()` now reads `allowNext` from the request. An app that sets `allowNext` calls it where SvelteKit knows
+   the request; an app that does not, sees no change.
+4. Give the app a `src/error.html` of its own if it has none: the 503 of `protect` is shown with it, and SvelteKit's
+   default is a bare page.
+
 ## 0.2.0
 
 What the first app that runs the package taught us.

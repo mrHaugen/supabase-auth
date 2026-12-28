@@ -9,12 +9,12 @@ roles, onboarding, pages and texts stay in the app.
 - Sign-in with a one-time code by email, with a lock after five wrong codes.
 - Guards for pages and for remote functions, a safe `next`, and a sign-out that cleans up.
 
-Version 0.2.0. The API may change before 1.0. `CHANGELOG.md` says what an app on 0.1.0 must change.
+Version 0.3.0. The API may change before 1.0. `CHANGELOG.md` says what an app on an older version must change.
 
 ## Install
 
 ```sh
-pnpm add github:mrHaugen/supabase-auth#v0.2.0 @supabase/supabase-js
+pnpm add github:mrHaugen/supabase-auth#v0.3.0 @supabase/supabase-js
 ```
 
 It needs `@sveltejs/kit` 3 with remote functions turned on (`experimental: { remoteFunctions: true }` in the
@@ -59,6 +59,35 @@ declare global {
 not count (see [Which sessions count](#which-sessions-count)). Whether someone is signed in is a question for
 `requireUser()` and `optionalUser()`.
 
+`protect` refuses by throwing in the hook: a redirect to the login page, or a 503 while Supabase cannot say who the
+visitor is (see [Sign-out and tokens](#sign-out-and-tokens)). SvelteKit answers what a hook throws by itself, which an
+app must know in two places:
+
+- **Two error pages.** The 503 of `protect` is shown with `src/error.html`, not `+error.svelte`: no layout and no load
+  has run. The 503 of `requireUser()` in a load is shown with `+error.svelte`. An app needs both.
+- **The app's own hooks.** What `protect` throws never comes back through the hooks as a response. In a hook before it,
+  `await resolve(event)` throws; a hook after it does not run. A header the app sets on the response in its own hook is
+  therefore on every page, and not on the 303 or the 503 of `protect`. (What `requireUser()` throws in a load or a
+  remote function does come back as a response.)
+
+A hook that sets headers goes first, so that it gets every response there is, also those `supabaseAuth()` has marked
+`private, no-store`:
+
+```ts
+const headers: Handle = async ({ event, resolve }) => {
+	const response = await resolve(event); // throws when `protect` refuses: the lines below do not run
+	response.headers.set('x-frame-options', 'DENY');
+	return response;
+};
+
+export const handle = sequence(headers, supabaseAuth({ … }), protect({ groups: ['(app)'] }));
+```
+
+No order puts the header on what `protect` throws. A header that must be on every answer of the site (HSTS,
+`x-content-type-options`, `x-frame-options`) is set where the app is hosted, which also covers files and the answers
+SvelteKit gives by itself. Do not catch the redirect in the hook and answer it with a `Response` of your own: SvelteKit
+puts the cookies of the request only on answers it makes, so the cookies `supabaseAuth()` wrote would be lost.
+
 **2. The layout.** `data.user` is `{ id, email }` or null. No cookie or token goes into page data.
 
 ```ts
@@ -86,6 +115,23 @@ page that uses them.
 The first form answers `{ ok: true }` whether a code went out or not, so the page tells nothing about accounts. When
 Supabase sent none, the server logs a warning with Supabase's error code, never the address. `tryAgain` is answered
 when Supabase cannot be reached and, with `newUsers: 'all'`, when the whole project has reached its email limit.
+
+The time tells nothing either. An address that gets no code is answered at once, one that gets an email when it is
+sent. So unless everyone gets a code (`newUsers: 'all'`), `{ ok: true }` is answered no sooner than 1500 ms after the
+form came in, whatever happened. `sendCode({ answerAfter })` changes the time: keep it above what Supabase takes to
+send an email, since a slower answer is not cut short. Show the visitor that the form is working meanwhile.
+
+An app whose access list is keyed on the user id, not the address, says no after a correct code with `allow`:
+
+```ts
+export const checkCode = form(
+	verifyCode.schema,
+	verifyCode({ afterLogin: '/app', allow: ({ userId, email }) => isMember(userId) })
+);
+```
+
+It is asked with the user of the token Supabase answered with. Anything but `true` ends the session just made, removes
+the cookies and answers `notAllowed`; if it throws, the same and `tryAgain`. A wrong code never reaches it.
 
 A visitor who is signed in already is sent on by the page itself. Ask `optionalUser()`, not `locals.auth`, which also
 shows sessions the guards refuse and would send such a visitor back and forth:
@@ -154,15 +200,18 @@ email service sends 2 emails an hour for the whole project: use custom SMTP.
 | `siteHint: { domain? }` | Sets `signed_in=1` while someone is signed in, for a website on `domain`. No token, no access.                |
 | `loginPath`             | Default `/login`.                                                                                             |
 | `allowSignInWith`       | Ways to sign in that count besides a code or a link by email: `['password', 'oauth']`, or `'any'`.            |
+| `allowNext`             | `(path) => boolean`: which paths a `next` may lead to. See [Where `next` may lead](#where-next-may-lead).     |
 
 | Elsewhere                                 |                                                                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `protect({ groups })`                     | Route groups that need a sign-in.                                                                 |
 | `allowAnonymous`                          | On `protect`, `requireUser`, `optionalUser` and `authed`. Anonymous users are refused by default. |
 | `sendCode({ newUsers })`                  | `'all'`, `'invited'` (only users that exist) or a function: the app's own list.                   |
+| `sendCode({ answerAfter })`               | The least time before `{ ok: true }` is answered, in ms. Default 1500; not used with `'all'`.     |
 | `verifyCode({ afterLogin, newUsers })`    | Pass the same function as `newUsers` here: it is asked again after a correct code.                |
+| `verifyCode({ allow })`                   | `({ userId, email }) => boolean`, asked after a correct code. Not `true`: `notAllowed`.           |
 | `signOut({ to })`                         | Default `/`.                                                                                      |
-| `safeNext(next, { fallback, loginPath })` | The one function that decides where a `next` may lead.                                            |
+| `safeNext(next, { fallback, loginPath })` | The one function that decides where a `next` may lead. It follows `allowNext`.                    |
 | `isSignedInHint(cookies)`                 | Whether the hint cookie is set. A hint only.                                                      |
 
 With `browserClient: true`, add the load that makes the client, in the browser only:
@@ -200,6 +249,22 @@ the answer.
 </script>
 ```
 
+## Where `next` may lead
+
+`safeNext` takes any path on the site except the login page. Some apps have paths a fresh sign-in must not be sent to,
+such as an OAuth endpoint that redirects on to another site. Such an app names the paths it allows, once:
+
+```ts
+supabaseAuth({ …, allowNext: (path) => !path.startsWith('/oauth/') });
+```
+
+`verifyCode`, `safeNext`, `protect` and `requireUser()` all follow it: a `next` it refuses gives the fallback, and a
+visitor who asks for such a page is sent to the login page without a `next`. The function is asked last, about a path
+that passed every other check, so it can refuse more than `safeNext` does, never less. It gets the path as the site
+routes it, without query or fragment: `/a/../oauth/x/` and `/%6Fauth/x` are both asked as `/oauth/x`. Only the answer
+`true` allows a path. `safeNext` reads the rule from the request, so call it where SvelteKit knows the request: a
+load, an action, a remote function.
+
 ## Which sessions count
 
 By default a session counts only when it was started with something Supabase sent to the address: a one-time code or a
@@ -208,8 +273,17 @@ in the `amr` claim of the token. A password, OAuth or any other way proves somet
 address, so `protect`, `requireUser()`, `optionalUser()` and `authed()` treat such a session as nobody, also after its
 token is refreshed. The visitor reaches the login page like anyone else and can sign in with a code.
 
+`otp` is also what Supabase calls a code sent by SMS: the token does not tell the two apart. In a project where sign-in
+by phone is on, such a session counts too, though it proves a phone and no mailbox. Leave phone sign-in off in the
+project unless the app means to accept it.
+
 An app that wants other ways says so: `supabaseAuth({ allowSignInWith: ['password'] })`, or `'any'`.
 `locals.auth.signedInWith` tells how a session was started either way.
+
+One kind of token never counts, whatever `allowSignInWith` says. Supabase Auth can be an OAuth server, and a token it
+grants to a client is signed by the project and names the user. It carries `client_id`, and its method is
+`oauth_provider/authorization_code`. It was given to another program, not to this browser: pasted into the session
+cookie it is nobody, and `locals.auth` is null.
 
 **`locals.supabase` carries the session either way**, and so does a client in the browser: Supabase itself takes the
 session as valid. Row level security must therefore not rest on the email address of the token alone. Let it rest on
@@ -237,7 +311,8 @@ A code is logged by the server only in dev and only when the Supabase address is
 Several apps may share one Supabase project. An account existing there never means access to this app: `'invited'`
 means «has a user in the project», not «was invited to this app». An app that shares a project passes a function as
 `newUsers` to both `sendCode` and `verifyCode`, and still checks membership itself wherever it reads data. `notAllowed`
-is only ever said after a correct code. Run the migration once per project; the lock is shared, which is what you want.
+is only ever said after a correct code. A list keyed on the user id is asked with `allow` of `verifyCode`. Run the
+migration once per project; the lock is shared, which is what you want.
 
 ## Sign-out and tokens
 
@@ -247,7 +322,8 @@ token already handed out is valid until it runs out (`jwt_expiry`), as the price
 An outage is not a sign-out. When a token must be refreshed and Supabase cannot be reached, or answers 5xx or 429, the
 request tries for about a second and then keeps the cookies as they are. The token that ran out is not trusted:
 `protect` and `requireUser()` answer 503, for pages and for remote calls, and `optionalUser()` gives null. A refresh
-token Supabase refuses is a sign-out, as before.
+token Supabase refuses is a sign-out, as before. The 503 of `protect` is shown with `src/error.html`, that of
+`requireUser()` in a load with `+error.svelte`.
 
 ## Tests
 

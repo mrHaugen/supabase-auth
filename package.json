@@ -1,6 +1,6 @@
 {
 	"name": "@mrhaugen/supabase-auth",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Sign-in with Supabase for SvelteKit 3 apps: who is this, and are they signed in.",
 	"license": "MIT",
 	"repository": {

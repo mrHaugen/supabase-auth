@@ -75,7 +75,7 @@ test.describe('signing in with a code', () => {
 		}
 	});
 
-	test('a `next` the app does not allow is refused by the code form, the login page and the guard', async ({
+	test('a `next` the app does not allow is refused by the code form and by the login page', async ({
 		playwright,
 		baseURL,
 		page,
