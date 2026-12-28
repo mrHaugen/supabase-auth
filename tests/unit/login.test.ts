@@ -205,6 +205,159 @@ describe('5. no disclosure of accounts', () => {
 	});
 });
 
+// `newUsers` knows only the address. An app whose access list is keyed on the
+// user id says no with `allow`, asked after a correct code.
+describe('the app refuses by user after a correct code', () => {
+	const LOGOUT = '/auth/v1/logout';
+	const withHint = () => makeHandle({ siteHint: {} });
+	const sessionCookies = (jar: Map<string, string>) => [...jar.keys()].filter((name) => name.startsWith('sb-'));
+	let userId: string;
+
+	beforeEach(() => {
+		userId = fake.addUser('kari@example.com').id;
+		fake.codes.set('kari@example.com', '123456');
+	});
+
+	test('it is asked once, with the user id and the address of the token Supabase answered with', async () => {
+		const allow = vi.fn(() => true);
+
+		const done = await verify(' Kari@Example.com', '123456', { afterLogin: '/app', allow }, { handle: withHint() });
+
+		expect(allow.mock.calls).toEqual([[{ userId, email: 'kari@example.com' }]]);
+		expect(done.redirectedTo).toBe('/app');
+		expect(sessionCookies(done.jar)).not.toEqual([]);
+		expect(done.jar.get('signed_in')).toBe('1');
+	});
+
+	test.each([
+		['no', () => false],
+		['no, later', async () => false],
+		['something that is not true', () => 'yes' as unknown as boolean]
+	])('%s: notAllowed, the session is ended, the cookies are removed and no hint is set', async (_name, allow) => {
+		const { result, jar, written, redirectedTo } = await verify(
+			'kari@example.com',
+			'123456',
+			{ afterLogin: '/app', allow },
+			{ handle: withHint() }
+		);
+
+		expect(result).toEqual({ ok: false, error: 'notAllowed', email: 'kari@example.com' });
+		expect(redirectedTo).toBeNull();
+		expect(sessionCookies(jar)).toEqual([]);
+		expect(written.filter(({ name }) => name === 'signed_in')).toEqual([]);
+		// The session Supabase just made is ended there, this one only.
+		expect(fake.callsTo(LOGOUT)).toHaveLength(1);
+		expect(fake.fetchMock.mock.calls.some(([input]) => String(input).includes(`${LOGOUT}?scope=local`))).toBe(true);
+	});
+
+	test.each([
+		[
+			'throws',
+			() => {
+				throw new Error('the list is gone');
+			}
+		],
+		['rejects', () => Promise.reject(new Error('the list is gone'))]
+	])('when it %s: tryAgain, with the same clean-up', async (_name, allow) => {
+		const { result, jar, written, redirectedTo } = await verify(
+			'kari@example.com',
+			'123456',
+			{ afterLogin: '/app', allow },
+			{ handle: withHint() }
+		);
+
+		expect(result).toEqual({ ok: false, error: 'tryAgain', email: 'kari@example.com' });
+		expect(redirectedTo).toBeNull();
+		expect(sessionCookies(jar)).toEqual([]);
+		expect(written.filter(({ name }) => name === 'signed_in')).toEqual([]);
+		expect(fake.callsTo(LOGOUT)).toHaveLength(1);
+		expect(vi.mocked(console.error).mock.calls.join(' ')).toContain('the list is gone');
+	});
+
+	test.each([
+		['no', () => false, 'notAllowed'],
+		[
+			'a failure',
+			() => {
+				throw new Error('down');
+			},
+			'tryAgain'
+		]
+	])('after %s the attempts of the address are cleared: the code was right', async (_name, allow, error) => {
+		for (let i = 0; i < 4; i++) await verify('kari@example.com', '000000', { allow });
+		expect(fake.lock.get('kari@example.com')?.attempts).toBe(4);
+
+		const { result } = await verify('kari@example.com', '123456', { allow });
+
+		expect(result).toMatchObject({ error });
+		expect(fake.lock.has('kari@example.com')).toBe(false);
+	});
+
+	test('it is not asked before the code is right, and a wrong code says nothing of access', async () => {
+		const allow = vi.fn(() => false);
+
+		const wrong = await verify('kari@example.com', '000000', { allow });
+		const unknown = await verify('unknown@example.com', '000000', { allow });
+		const invalid = await verify('kari@example.com', '12ab', { allow });
+		fake.state.lockRpc = 'unreachable';
+		const unlocked = await verify('kari@example.com', '123456', { allow });
+
+		expect(wrong.result).toEqual({ ok: false, error: 'wrongCode', email: 'kari@example.com' });
+		expect({ ...unknown.result, email: '' }).toEqual({ ...wrong.result, email: '' });
+		expect(invalid.result).toMatchObject({ error: 'invalidCode' });
+		expect(unlocked.result).toMatchObject({ error: 'tryAgain' });
+		expect(allow).not.toHaveBeenCalled();
+	});
+
+	test('an address the list of `newUsers` refuses is refused there, and `allow` is not asked', async () => {
+		const allow = vi.fn(() => true);
+
+		const { result, jar } = await verify('kari@example.com', '123456', { newUsers: () => false, allow });
+
+		expect(result).toMatchObject({ error: 'notAllowed' });
+		expect(allow).not.toHaveBeenCalled();
+		expect(sessionCookies(jar)).toEqual([]);
+	});
+
+	test('both are asked when both say yes, the address first', async () => {
+		const asked: string[] = [];
+		const newUsers = (email: string) => asked.push(`newUsers ${email}`) > 0;
+		const allow = ({ email }: { email: string }) => asked.push(`allow ${email}`) > 0;
+
+		const done = await verify('kari@example.com', '123456', { afterLogin: '/app', newUsers, allow });
+
+		expect(done.redirectedTo).toBe('/app');
+		expect(asked).toEqual(['newUsers kari@example.com', 'allow kari@example.com']);
+	});
+
+	test('the session someone else had in this browser goes too', async () => {
+		const other = fake.cookiesFor(await fake.sessionFor(fake.addUser('other@example.com')));
+
+		const { jar } = await verify('kari@example.com', '123456', { allow: () => false }, { cookies: other });
+
+		expect(sessionCookies(jar)).toEqual([]);
+	});
+
+	test('a token whose signature does not hold names no user: `allow` is not asked and nobody is signed in', async () => {
+		fake.state.forgedTokens = true;
+		const allow = vi.fn(() => true);
+
+		const { result, jar, redirectedTo } = await verify('kari@example.com', '123456', { allow });
+
+		expect(result).toEqual({ ok: false, error: 'tryAgain', email: 'kari@example.com' });
+		expect(redirectedTo).toBeNull();
+		expect(allow).not.toHaveBeenCalled();
+		expect(sessionCookies(jar)).toEqual([]);
+	});
+
+	test('without `allow` a correct code signs in as before', async () => {
+		const done = await verify('kari@example.com', '123456', { afterLogin: '/app' });
+
+		expect(done.redirectedTo).toBe('/app');
+		expect(fake.callsTo(LOGOUT)).toEqual([]);
+	});
+});
+
 describe('the server says when no code was sent', () => {
 	const warnings = () => vi.mocked(console.warn).mock.calls.map((args) => args.join(' '));
 	const everythingLogged = () =>

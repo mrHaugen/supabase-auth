@@ -39,6 +39,19 @@ export type VerifyCodeOptions = {
      * the Supabase project.
      */
     newUsers?: NewUsers;
+    /**
+     * The app's last word on a user, for an access list keyed on the user id:
+     * asked after a correct code, with the user of the token Supabase answered
+     * with. Anything but `true` ends the session just made and answers
+     * `notAllowed`; if it throws, the same and `tryAgain`. Not asked for a
+     * wrong code, so it tells nothing to someone who cannot read the mail.
+     */
+    allow?: (user: SignedIn) => boolean | Promise<boolean>;
+};
+/** Who a correct code signed in. */
+export type SignedIn = {
+    userId: string;
+    email: string;
 };
 /**
  * Sends a one-time code. The answer is the same whether a code went out or

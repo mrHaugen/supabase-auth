@@ -82,6 +82,8 @@ export async function createFakeSupabase() {
 		jwks: 'ok' as Behaviour,
 		/** Whether the project asks new users to confirm the address (`enable_confirmations`). */
 		confirmation: false,
+		/** True when the tokens Auth hands out are signed with a key the project does not publish. */
+		forgedTokens: false,
 		logout: 'ok' as Behaviour,
 		lockRpc: 'ok' as Behaviour,
 		now: () => Date.now()
@@ -111,7 +113,7 @@ export async function createFakeSupabase() {
 		const refresh = `refresh-${nextId++}`;
 		refreshTokens.set(refresh, { user, amr: claims.amr });
 		return {
-			access_token: await sign(key, claims),
+			access_token: await sign(state.forgedTokens ? otherKey : key, claims),
 			refresh_token: refresh,
 			token_type: 'bearer',
 			expires_in: 3600,

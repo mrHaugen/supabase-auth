@@ -75,6 +75,21 @@ function projectEmailLimit(error) {
         /^email rate limit exceeded\.?$/i.test(error.message?.trim() ?? ''));
 }
 /**
+ * Who the code signed in, from the signature of the access token Supabase
+ * answered with: the same reading the hook gives every later request.
+ */
+async function whoSignedIn(supabase, token, typed) {
+    if (!token)
+        throw new Error('Supabase answered without a session');
+    const { data, error } = await supabase.auth.getClaims(token);
+    if (error)
+        throw error;
+    const { sub, email } = data?.claims ?? {};
+    if (typeof sub !== 'string' || sub === '')
+        throw new Error('the token names no user');
+    return { userId: sub, email: typeof email === 'string' && email !== '' ? email : typed };
+}
+/**
  * Sends a one-time code. The answer is the same whether a code went out or
  * not, so the page does not tell who has an account: `{ ok: true }` for an
  * address that is unknown, not on the app's list, or rate limited. When
@@ -160,7 +175,7 @@ sendCode.schema = textFields('email');
  * ```
  */
 export function verifyCode(options = {}) {
-    const { afterLogin = '/', newUsers } = options;
+    const { afterLogin = '/', newUsers, allow } = options;
     return async (data) => {
         const event = getRequestEvent();
         const context = getContext(event);
@@ -184,7 +199,7 @@ export function verifyCode(options = {}) {
         if (!attempt.allowed) {
             return { ...failed(email, 'locked'), minutes: minutesUntil(attempt.lockedUntil ?? new Date()) };
         }
-        const { error } = await supabase.auth.verifyOtp({ email, token: code, type: 'email' });
+        const { data: answer, error } = await supabase.auth.verifyOtp({ email, token: code, type: 'email' });
         if (error && !judgedWrong(error)) {
             // Supabase never judged the code: the attempt is given back.
             await context.secret.release(email).catch((cause) => log('an attempt was not given back', cause));
@@ -201,16 +216,25 @@ export function verifyCode(options = {}) {
         }
         // A stale count only makes the lock stricter, so a failure here does not stop the sign-in.
         await context.secret.clear(email).catch((cause) => log('the attempts were not cleared', cause));
+        // An account exists, which never means access: the session just made is ended.
+        const refuse = async (verdict) => {
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => { });
+            clearAuthCookies(event.cookies, context.browserClient);
+            return failed(email, verdict === null ? 'tryAgain' : 'notAllowed');
+        };
         if (typeof newUsers === 'function') {
             const onList = await Promise.resolve(email)
                 .then(newUsers)
                 .catch((cause) => (log('the access list failed', cause), null));
-            if (onList !== true) {
-                // An account exists, which never means access: the session just made is ended.
-                await supabase.auth.signOut({ scope: 'local' }).catch(() => { });
-                clearAuthCookies(event.cookies, context.browserClient);
-                return failed(email, onList === null ? 'tryAgain' : 'notAllowed');
-            }
+            if (onList !== true)
+                return refuse(onList);
+        }
+        if (allow) {
+            const allowed = await whoSignedIn(supabase, answer.session?.access_token, email)
+                .then(allow)
+                .catch((cause) => (log('the access list failed', cause), null));
+            if (allowed !== true)
+                return refuse(allowed);
         }
         setSiteHint(event.cookies, context.siteHint);
         let next = null;

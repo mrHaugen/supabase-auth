@@ -38,7 +38,18 @@ export type VerifyCodeOptions = {
 	 * the Supabase project.
 	 */
 	newUsers?: NewUsers;
+	/**
+	 * The app's last word on a user, for an access list keyed on the user id:
+	 * asked after a correct code, with the user of the token Supabase answered
+	 * with. Anything but `true` ends the session just made and answers
+	 * `notAllowed`; if it throws, the same and `tryAgain`. Not asked for a
+	 * wrong code, so it tells nothing to someone who cannot read the mail.
+	 */
+	allow?: (user: SignedIn) => boolean | Promise<boolean>;
 };
+
+/** Who a correct code signed in. */
+export type SignedIn = { userId: string; email: string };
 
 type AuthError = { status?: number; code?: string; message?: string };
 
@@ -117,6 +128,23 @@ function projectEmailLimit(error: AuthError): boolean {
 		error.code === 'over_email_send_rate_limit' &&
 		/^email rate limit exceeded\.?$/i.test(error.message?.trim() ?? '')
 	);
+}
+
+/**
+ * Who the code signed in, from the signature of the access token Supabase
+ * answered with: the same reading the hook gives every later request.
+ */
+async function whoSignedIn(
+	supabase: AuthLocals['supabase'],
+	token: string | undefined,
+	typed: string
+): Promise<SignedIn> {
+	if (!token) throw new Error('Supabase answered without a session');
+	const { data, error } = await supabase.auth.getClaims(token);
+	if (error) throw error;
+	const { sub, email } = data?.claims ?? {};
+	if (typeof sub !== 'string' || sub === '') throw new Error('the token names no user');
+	return { userId: sub, email: typeof email === 'string' && email !== '' ? email : typed };
 }
 
 /**
@@ -202,7 +230,7 @@ sendCode.schema = textFields('email');
  * ```
  */
 export function verifyCode(options: VerifyCodeOptions = {}) {
-	const { afterLogin = '/', newUsers } = options;
+	const { afterLogin = '/', newUsers, allow } = options;
 
 	return async (data: { email: string; code: string }): Promise<VerifyCodeResult> => {
 		const event = getRequestEvent();
@@ -226,7 +254,7 @@ export function verifyCode(options: VerifyCodeOptions = {}) {
 			return { ...failed(email, 'locked'), minutes: minutesUntil(attempt.lockedUntil ?? new Date()) };
 		}
 
-		const { error } = await supabase.auth.verifyOtp({ email, token: code, type: 'email' });
+		const { data: answer, error } = await supabase.auth.verifyOtp({ email, token: code, type: 'email' });
 
 		if (error && !judgedWrong(error)) {
 			// Supabase never judged the code: the attempt is given back.
@@ -246,16 +274,25 @@ export function verifyCode(options: VerifyCodeOptions = {}) {
 		// A stale count only makes the lock stricter, so a failure here does not stop the sign-in.
 		await context.secret.clear(email).catch((cause) => log('the attempts were not cleared', cause));
 
+		// An account exists, which never means access: the session just made is ended.
+		const refuse = async (verdict: boolean | null) => {
+			await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+			clearAuthCookies(event.cookies, context.browserClient);
+			return failed(email, verdict === null ? 'tryAgain' : 'notAllowed');
+		};
+
 		if (typeof newUsers === 'function') {
 			const onList = await Promise.resolve(email)
 				.then(newUsers)
 				.catch((cause) => (log('the access list failed', cause), null));
-			if (onList !== true) {
-				// An account exists, which never means access: the session just made is ended.
-				await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-				clearAuthCookies(event.cookies, context.browserClient);
-				return failed(email, onList === null ? 'tryAgain' : 'notAllowed');
-			}
+			if (onList !== true) return refuse(onList);
+		}
+
+		if (allow) {
+			const allowed = await whoSignedIn(supabase, answer.session?.access_token, email)
+				.then(allow)
+				.catch((cause) => (log('the access list failed', cause), null));
+			if (allowed !== true) return refuse(allowed);
 		}
 
 		setSiteHint(event.cookies, context.siteHint);

@@ -9,6 +9,7 @@ export {
 	verifyCode,
 	type SendCodeOptions,
 	type SendCodeResult,
+	type SignedIn,
 	type VerifyCodeOptions,
 	type VerifyCodeResult
 } from './login.js';
