@@ -71,7 +71,9 @@ export type SignedIn = {
  *
  * `tryAgain` is answered when Supabase cannot be reached, and, with
  * `newUsers: 'all'`, when the whole project has reached its email limit:
- * neither tells anything about the address.
+ * neither tells anything about the address. With a function as `newUsers`
+ * only an address on the list is sent to Supabase, so an outage there is
+ * answered `{ ok: true }` too, at the same time, and logged.
  *
  * Unless everyone gets a code (`newUsers: 'all'`), `{ ok: true }` is answered
  * no sooner than `answerAfter` (1500 ms) after the form came in, so the time

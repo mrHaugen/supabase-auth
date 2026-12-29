@@ -628,6 +628,47 @@ describe('the time does not tell who has an account', () => {
 		expect(fake.callsTo(OTP)).toHaveLength(1);
 	});
 
+	test('with a list, an outage of Supabase does not tell who is on it: the same answer at the same time', async () => {
+		// Only an address on the list is ever sent to Supabase, so only that one meets the outage.
+		fake.state.otp.set('known@example.com', 'unreachable');
+
+		const listed = await timed('known@example.com', { newUsers: onList });
+		const refused = await timed('refused@example.com', { newUsers: onList });
+
+		expect(listed).toEqual({ answer: { ok: true, email: 'known@example.com' }, after: 1500 });
+		expect(refused).toEqual({ answer: { ok: true, email: 'refused@example.com' }, after: 1500 });
+		expect(fake.callsTo(OTP)).toHaveLength(1);
+		// The server says that no code went out, without the address.
+		const warned = vi.mocked(console.warn).mock.calls.map((args) => args.join(' '));
+		expect(warned).toEqual(['[supabase-auth] no code was sent: unknown (not reached)']);
+	});
+
+	test('with a list that fails, everyone is asked to try again, at once', async () => {
+		const gone = () => {
+			throw new Error('the list is gone');
+		};
+
+		const listed = await timed('known@example.com', { newUsers: gone });
+		const refused = await timed('refused@example.com', { newUsers: gone });
+
+		expect(listed.answer).toEqual({ ok: false, error: 'tryAgain', email: 'known@example.com' });
+		expect(refused.answer).toEqual({ ok: false, error: 'tryAgain', email: 'refused@example.com' });
+		expect(Math.max(listed.after, refused.after)).toBeLessThan(100);
+		expect(fake.callsTo(OTP)).toEqual([]);
+	});
+
+	test("with 'invited' every address reaches Supabase, and an outage asks them all to try again, as before", async () => {
+		fake.state.otp.set('known@example.com', 'unreachable');
+		fake.state.otp.set('unknown@example.com', 'unreachable');
+
+		const known = await timed('known@example.com', { newUsers: 'invited' });
+		const unknown = await timed('unknown@example.com', { newUsers: 'invited' });
+
+		expect(known.answer).toMatchObject({ ok: false, error: 'tryAgain' });
+		expect(unknown.answer).toMatchObject({ ok: false, error: 'tryAgain' });
+		expect(unknown.after).toBe(known.after);
+	});
+
 	test.each(['rateLimited', 'projectLimit', 'notAuthorized', 'serverError'] as const)(
 		'a code Supabase did not send (%s) is answered at that time too',
 		async (behaviour) => {

@@ -71,7 +71,7 @@ function log(message, error) {
  */
 function warnNotSent(error) {
     const code = /^[a-z0-9_]{1,64}$/i.test(error.code ?? '') ? error.code : 'unknown';
-    console.warn(`[supabase-auth] no code was sent: ${code} (${error.status})`);
+    console.warn(`[supabase-auth] no code was sent: ${code} (${error.status || 'not reached'})`);
 }
 /**
  * Whether the whole project has sent all the email it may this hour. Auth
@@ -108,7 +108,9 @@ async function whoSignedIn(supabase, token, typed) {
  *
  * `tryAgain` is answered when Supabase cannot be reached, and, with
  * `newUsers: 'all'`, when the whole project has reached its email limit:
- * neither tells anything about the address.
+ * neither tells anything about the address. With a function as `newUsers`
+ * only an address on the list is sent to Supabase, so an outage there is
+ * answered `{ ok: true }` too, at the same time, and logged.
  *
  * Unless everyone gets a code (`newUsers: 'all'`), `{ ok: true }` is answered
  * no sooner than `answerAfter` (1500 ms) after the form came in, so the time
@@ -158,9 +160,16 @@ export function sendCode(options) {
             options: { shouldCreateUser: newUsers !== 'invited' }
         });
         if (error) {
-            // Every address is asked to try again when Supabase cannot be reached.
-            if (notReached(error))
-                return failed(email, 'tryAgain');
+            if (notReached(error)) {
+                // Every address was sent to Supabase, so every address is asked to try again.
+                if (typeof newUsers !== 'function')
+                    return failed(email, 'tryAgain');
+                // With a list of the app's own, only an address on it gets this far:
+                // `tryAgain` would say that it is on the list. It is answered as an
+                // address outside the list is, and the server says no code went out.
+                warnNotSent(error);
+                return sent;
+            }
             // An address without a user, when only users that exist get a code:
             // nothing went wrong. Everything else is worth knowing on the server.
             const noSuchUser = newUsers === 'invited' && error.code === 'otp_disabled';
