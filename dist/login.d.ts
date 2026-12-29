@@ -53,6 +53,8 @@ export type VerifyCodeOptions = {
      * with. Anything but `true` ends the session just made and answers
      * `notAllowed`; if it throws, the same and `tryAgain`. Not asked for a
      * wrong code, so it tells nothing to someone who cannot read the mail.
+     * The code is used up either way: after `tryAgain` here the visitor needs
+     * a new one. The log names the error it threw, never its message.
      */
     allow?: (user: SignedIn) => boolean | Promise<boolean>;
 };
@@ -100,5 +102,5 @@ export declare function verifyCode(options?: VerifyCodeOptions): (data: {
     code: string;
 }) => Promise<VerifyCodeResult>;
 export declare namespace verifyCode {
-    var schema: import("./schema.js").TextSchema<"email" | "code">;
+    var schema: import("./schema.js").TextSchema<"code" | "email">;
 }

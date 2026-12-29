@@ -3,6 +3,7 @@
 // taken, and everything that redirects to a `next` goes through it.
 import { getRequestEvent } from '$app/server';
 import { getContext } from './context.js';
+import { logThrown } from './log.js';
 /** Never fetched: it only shows whether a value stays on the site that reads it. */
 const SITE = 'https://site.invalid';
 const LONGEST = 2000;
@@ -32,7 +33,7 @@ function appAllows(allowNext, path) {
         return allowNext(path) === true;
     }
     catch (error) {
-        console.error(`[supabase-auth] allowNext failed: ${error instanceof Error ? error.message : String(error)}`);
+        logThrown('allowNext', error);
         return false;
     }
 }

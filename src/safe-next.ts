@@ -4,6 +4,7 @@
 
 import { getRequestEvent } from '$app/server';
 import { getContext } from './context.js';
+import { logThrown } from './log.js';
 import type { AllowNext } from './types.js';
 
 /** Never fetched: it only shows whether a value stays on the site that reads it. */
@@ -45,7 +46,7 @@ function appAllows(allowNext: AllowNext, path: string): boolean {
 	try {
 		return allowNext(path) === true;
 	} catch (error) {
-		console.error(`[supabase-auth] allowNext failed: ${error instanceof Error ? error.message : String(error)}`);
+		logThrown('allowNext', error);
 		return false;
 	}
 }

@@ -158,11 +158,12 @@ describe('the app limits where `next` may lead', () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
 		const result = await inApp('/app/orders', () => {
-			throw new Error('the list is gone');
+			throw Object.assign(new Error('no rule for kari@example.com in postgres://db.internal'), { code: 'ENOENT' });
 		});
 
 		expect(result).toBe(DEFAULT);
-		expect(error.mock.calls.join(' ')).toContain('the list is gone');
+		// That it failed and what kind of error it was, never what the error said.
+		expect(error.mock.calls.map((args) => args.join(' '))).toEqual(['[supabase-auth] allowNext failed: Error ENOENT']);
 	});
 
 	test('an app that names no rule, and code outside a request, get safeNext as it was', async () => {

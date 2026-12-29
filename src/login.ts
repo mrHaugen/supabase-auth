@@ -7,6 +7,7 @@ import { dev } from '$app/env';
 import { getRequestEvent } from '$app/server';
 import { getContext, type RequestContext } from './context.js';
 import { clearAuthCookies, setSiteHint } from './cookies.js';
+import { logThrown } from './log.js';
 import { nextOr } from './safe-next.js';
 import { textFields } from './schema.js';
 import type { AuthLocals, NewUsers } from './types.js';
@@ -52,6 +53,8 @@ export type VerifyCodeOptions = {
 	 * with. Anything but `true` ends the session just made and answers
 	 * `notAllowed`; if it throws, the same and `tryAgain`. Not asked for a
 	 * wrong code, so it tells nothing to someone who cannot read the mail.
+	 * The code is used up either way: after `tryAgain` here the visitor needs
+	 * a new one. The log names the error it threw, never its message.
 	 */
 	allow?: (user: SignedIn) => boolean | Promise<boolean>;
 };
@@ -118,6 +121,7 @@ function sessionless(context: RequestContext) {
 	});
 }
 
+/** Says that something of the package's own failed. What the app's functions throw goes to `logThrown`. */
 function log(message: string, error: unknown): void {
 	const reason = error instanceof Error ? error.message : String((error as AuthError)?.code ?? error);
 	console.error(`[supabase-auth] ${message}: ${reason}`);
@@ -210,7 +214,7 @@ export function sendCode(options: SendCodeOptions) {
 			try {
 				onList = await newUsers(email);
 			} catch (error) {
-				log('the access list failed', error);
+				logThrown('newUsers', error);
 				return failed(email, 'tryAgain');
 			}
 			if (!onList) return sent;
@@ -318,14 +322,19 @@ export function verifyCode(options: VerifyCodeOptions = {}) {
 		if (typeof newUsers === 'function') {
 			const onList = await Promise.resolve(email)
 				.then(newUsers)
-				.catch((cause) => (log('the access list failed', cause), null));
+				.catch((cause) => (logThrown('newUsers', cause), null));
 			if (onList !== true) return refuse(onList);
 		}
 
 		if (allow) {
-			const allowed = await whoSignedIn(supabase, answer.session?.access_token, email)
-				.then(allow)
-				.catch((cause) => (log('the access list failed', cause), null));
+			const user = await whoSignedIn(supabase, answer.session?.access_token, email).catch(
+				(cause) => (log('a correct code named no user', cause), null)
+			);
+			const allowed =
+				user &&
+				(await Promise.resolve(user)
+					.then(allow)
+					.catch((cause) => (logThrown('allow', cause), null)));
 			if (allowed !== true) return refuse(allowed);
 		}
 

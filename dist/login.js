@@ -7,6 +7,7 @@ import { dev } from '$app/env';
 import { getRequestEvent } from '$app/server';
 import { getContext } from './context.js';
 import { clearAuthCookies, setSiteHint } from './cookies.js';
+import { logThrown } from './log.js';
 import { nextOr } from './safe-next.js';
 import { textFields } from './schema.js';
 const failed = (email, error) => ({ ok: false, email, error });
@@ -58,6 +59,7 @@ function sessionless(context) {
         auth: { persistSession: false, autoRefreshToken: false, flowType: 'implicit' }
     });
 }
+/** Says that something of the package's own failed. What the app's functions throw goes to `logThrown`. */
 function log(message, error) {
     const reason = error instanceof Error ? error.message : String(error?.code ?? error);
     console.error(`[supabase-auth] ${message}: ${reason}`);
@@ -144,7 +146,7 @@ export function sendCode(options) {
                 onList = await newUsers(email);
             }
             catch (error) {
-                log('the access list failed', error);
+                logThrown('newUsers', error);
                 return failed(email, 'tryAgain');
             }
             if (!onList)
@@ -250,14 +252,16 @@ export function verifyCode(options = {}) {
         if (typeof newUsers === 'function') {
             const onList = await Promise.resolve(email)
                 .then(newUsers)
-                .catch((cause) => (log('the access list failed', cause), null));
+                .catch((cause) => (logThrown('newUsers', cause), null));
             if (onList !== true)
                 return refuse(onList);
         }
         if (allow) {
-            const allowed = await whoSignedIn(supabase, answer.session?.access_token, email)
-                .then(allow)
-                .catch((cause) => (log('the access list failed', cause), null));
+            const user = await whoSignedIn(supabase, answer.session?.access_token, email).catch((cause) => (log('a correct code named no user', cause), null));
+            const allowed = user &&
+                (await Promise.resolve(user)
+                    .then(allow)
+                    .catch((cause) => (logThrown('allow', cause), null)));
             if (allowed !== true)
                 return refuse(allowed);
         }

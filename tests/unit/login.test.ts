@@ -205,6 +205,75 @@ describe('5. no disclosure of accounts', () => {
 	});
 });
 
+/** An error as a database driver throws it: its message holds an address of the database and one of a person. */
+const secretive = () =>
+	Object.assign(new Error('connect to postgres://app:hunter2@db.internal:5432/app failed for kari@example.com'), {
+		name: 'PostgresError',
+		code: 'ECONNREFUSED'
+	});
+
+// What the app's own functions throw is the app's: a message can hold the
+// address of a database or of a person. The log says that the function
+// failed, and the name and the code of the error.
+describe("what the app's functions throw is not written in the log", () => {
+	const logged = () =>
+		[console.error, console.warn, console.log].flatMap((fn) => vi.mocked(fn).mock?.calls ?? []).join(' ');
+	const errors = () => vi.mocked(console.error).mock.calls.map((args) => args.join(' '));
+	const failing = () => {
+		throw secretive();
+	};
+
+	beforeEach(() => {
+		fake.addUser('kari@example.com');
+		fake.codes.set('kari@example.com', '123456');
+	});
+
+	test('`newUsers` of sendCode: the name and the code of the error, never its message', async () => {
+		const answer = await send('kari@example.com', { newUsers: failing });
+
+		expect(answer).toMatchObject({ ok: false, error: 'tryAgain' });
+		expect(errors()).toEqual(['[supabase-auth] newUsers failed: PostgresError ECONNREFUSED']);
+		expect(logged()).not.toMatch(/postgres:|hunter2|db\.internal|kari/);
+	});
+
+	test('`newUsers` and `allow` of verifyCode: the same', async () => {
+		const byList = await verify('kari@example.com', '123456', { newUsers: failing });
+		fake.codes.set('kari@example.com', '123456');
+		const byUser = await verify('kari@example.com', '123456', { allow: failing });
+
+		expect(byList.result).toMatchObject({ ok: false, error: 'tryAgain' });
+		expect(byUser.result).toMatchObject({ ok: false, error: 'tryAgain' });
+		expect(errors()).toEqual([
+			'[supabase-auth] newUsers failed: PostgresError ECONNREFUSED',
+			'[supabase-auth] allow failed: PostgresError ECONNREFUSED'
+		]);
+		expect(logged()).not.toMatch(/postgres:|hunter2|db\.internal|kari/);
+	});
+
+	test.each([
+		['a text', 'kari@example.com is not in postgres://db.internal', 'unknown'],
+		['nothing', undefined, 'unknown'],
+		['an error without a code', new Error('kari@example.com'), 'Error'],
+		['a code that is a number', Object.assign(new Error('kari@example.com'), { code: 28000 }), 'Error 28000'],
+		[
+			'a name and a code that are no plain words',
+			Object.assign(new Error('x'), { name: 'kari@example.com', code: 'postgres://db.internal' }),
+			'unknown'
+		],
+		['an object with a code', { code: '42P01', message: 'relation "kari@example.com" does not exist' }, '42P01']
+	])('whatever is thrown, only a plain name and code are written: %s', async (_name, thrown, kind) => {
+		const answer = await send('kari@example.com', {
+			newUsers: () => {
+				throw thrown;
+			}
+		});
+
+		expect(answer).toMatchObject({ ok: false, error: 'tryAgain' });
+		expect(errors()).toEqual([`[supabase-auth] newUsers failed: ${kind}`]);
+		expect(logged()).not.toMatch(/postgres:|db\.internal|kari/);
+	});
+});
+
 // `newUsers` knows only the address. An app whose access list is keyed on the
 // user id says no with `allow`, asked after a correct code.
 describe('the app refuses by user after a correct code', () => {
@@ -254,10 +323,10 @@ describe('the app refuses by user after a correct code', () => {
 		[
 			'throws',
 			() => {
-				throw new Error('the list is gone');
+				throw secretive();
 			}
 		],
-		['rejects', () => Promise.reject(new Error('the list is gone'))]
+		['rejects', () => Promise.reject(secretive())]
 	])('when it %s: tryAgain, with the same clean-up', async (_name, allow) => {
 		const { result, jar, written, redirectedTo } = await verify(
 			'kari@example.com',
@@ -271,7 +340,10 @@ describe('the app refuses by user after a correct code', () => {
 		expect(sessionCookies(jar)).toEqual([]);
 		expect(written.filter(({ name }) => name === 'signed_in')).toEqual([]);
 		expect(fake.callsTo(LOGOUT)).toHaveLength(1);
-		expect(vi.mocked(console.error).mock.calls.join(' ')).toContain('the list is gone');
+		// That it failed and what kind of error it was, never what the error said.
+		expect(vi.mocked(console.error).mock.calls.map((args) => args.join(' '))).toEqual([
+			'[supabase-auth] allow failed: PostgresError ECONNREFUSED'
+		]);
 	});
 
 	test.each([
