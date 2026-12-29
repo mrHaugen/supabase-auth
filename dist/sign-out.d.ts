@@ -1,3 +1,10 @@
+import type { AuthLocals } from './types.js';
+/**
+ * Ends the session of the request at Supabase, and waits no longer than
+ * `PATIENCE` for it. It never throws: when Supabase does not answer, the
+ * session ends when its tokens run out, and the caller removes the cookies.
+ */
+export declare function endSession(supabase: AuthLocals['supabase']): Promise<void>;
 export type SignOutOptions = {
     /** Where to go afterwards. Default `/`. */
     to?: string;

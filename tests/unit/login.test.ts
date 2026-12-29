@@ -365,6 +365,49 @@ describe('the app refuses by user after a correct code', () => {
 		expect(fake.lock.has('kari@example.com')).toBe(false);
 	});
 
+	test.each([
+		['does not answer', 'hang', (): boolean => false, 'notAllowed'],
+		['cannot be reached', 'unreachable', (): boolean => false, 'notAllowed'],
+		[
+			'does not answer, after a failure of `allow`',
+			'hang',
+			(): boolean => {
+				throw new Error('down');
+			},
+			'tryAgain'
+		]
+	] as const)(
+		'when Supabase %s as the session is ended, the refusal is answered and the cookies are removed all the same',
+		async (_name, behaviour, allow, error) => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+			try {
+				fake.state.logout = behaviour;
+				const other = fake.cookiesFor(await fake.sessionFor(fake.addUser('other@example.com')));
+				const started = Date.now();
+
+				let settled = false;
+				const pending = verify('kari@example.com', '123456', { allow }, { cookies: other, handle: withHint() }).finally(
+					() => (settled = true)
+				);
+				while (!settled && Date.now() - started < 60_000) {
+					await vi.advanceTimersByTimeAsync(250);
+					await new Promise((resolve) => setImmediate(resolve));
+				}
+				expect(settled, 'the form was answered').toBe(true);
+				const { result, jar, redirectedTo } = await pending;
+
+				expect(result).toEqual({ ok: false, error, email: 'kari@example.com' });
+				expect(redirectedTo).toBeNull();
+				expect(sessionCookies(jar)).toEqual([]);
+				expect(fake.callsTo(LOGOUT)).toHaveLength(1);
+				// The patience of `signOut()`, three seconds, and the steps this clock takes around it.
+				expect(Date.now() - started).toBeLessThan(6000);
+			} finally {
+				vi.useRealTimers();
+			}
+		}
+	);
+
 	test('it is not asked before the code is right, and a wrong code says nothing of access', async () => {
 		const allow = vi.fn(() => false);
 

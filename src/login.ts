@@ -10,6 +10,7 @@ import { clearAuthCookies, setSiteHint } from './cookies.js';
 import { logThrown } from './log.js';
 import { nextOr } from './safe-next.js';
 import { textFields } from './schema.js';
+import { endSession } from './sign-out.js';
 import type { AuthLocals, NewUsers } from './types.js';
 
 export type SendCodeResult =
@@ -313,8 +314,9 @@ export function verifyCode(options: VerifyCodeOptions = {}) {
 		await context.secret.clear(email).catch((cause) => log('the attempts were not cleared', cause));
 
 		// An account exists, which never means access: the session just made is ended.
+		// Supabase gets as long to answer as in `signOut()`; the cookies go either way.
 		const refuse = async (verdict: boolean | null) => {
-			await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+			await endSession(supabase);
 			clearAuthCookies(event.cookies, context.browserClient);
 			return failed(email, verdict === null ? 'tryAgain' : 'notAllowed');
 		};
