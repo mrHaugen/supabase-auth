@@ -1,10 +1,11 @@
 import { createChunks, stringToBase64URL } from '@supabase/ssr';
 import { isHttpError, isRedirect } from '@sveltejs/kit';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { isSignedInHint, optionalUser, protect, requireUser } from '../../src/index.ts';
+import { authUnavailable, isSignedInHint, optionalUser, protect, requireUser } from '../../src/index.ts';
 import { load } from '../../src/layout-server.ts';
 import { makeHandle, request, sequence } from './helpers/app.ts';
 import { COOKIE_NAME, createFakeSupabase, type FakeSupabase, type FakeUser } from './helpers/fake-supabase.ts';
+import { withEvent } from './stubs/app-server.ts';
 
 // An outage is not a sign-out. When Supabase cannot say who a request is
 // (the network, a 5xx, a rate limit), the browser keeps its session, nobody
@@ -104,6 +105,36 @@ describe.each([
 		expect(response?.status).toBe(200);
 	});
 
+	test('the app is told that Supabase cannot say, where optionalUser gives null: a load, an endpoint, a remote call', async () => {
+		const ask = () => ({ user: optionalUser(), unavailable: authUnavailable() });
+
+		const page = await answered(request(handle(), { url: 'https://app.test/', routeId: '/', cookies }, ask));
+		const endpoint = await answered(
+			request(handle(), { url: 'https://app.test/api/me', routeId: '/api/me', cookies }, ask)
+		);
+		const remote = await answered(request(handle(), { isRemoteRequest: true, cookies }, ask));
+
+		for (const { result, thrown } of [page, endpoint, remote]) {
+			expect(thrown).toBeUndefined();
+			expect(result).toEqual({ user: null, unavailable: true });
+		}
+	});
+
+	test('the app is told in a hook of its own after supabaseAuth(), before any page is asked for', async () => {
+		const seen: boolean[] = [];
+		// SvelteKit knows the request in a hook, as in a load.
+		const own = sequence(handle(), ({ event, resolve }) =>
+			withEvent(event, () => {
+				seen.push(authUnavailable());
+				return resolve(event);
+			})
+		);
+
+		await answered(request(own, { ...PAGE, cookies }));
+
+		expect(seen).toEqual([true]);
+	});
+
 	test('the browser keeps its session and the hint for the website', async () => {
 		const { written, event, jar, response } = await answered(request(guarded(), { url: 'https://app.test/', cookies }));
 
@@ -156,6 +187,31 @@ describe('an outage is told apart from a refusal', () => {
 			true
 		);
 		expect([...jar.keys()]).toEqual([]);
+	});
+
+	test('nobody signed in, a session that was refused and a signed-in user are no outage', async () => {
+		fake.state.token = 'unreachable';
+		const ask = () => ({ user: optionalUser()?.email ?? null, unavailable: authUnavailable() });
+		const valid = fake.cookiesFor(await fake.sessionFor(user));
+		const garbled = [{ name: COOKIE_NAME, value: 'base64-bm90IGEgc2Vzc2lvbg' }];
+
+		const visitor = await answered(request(handle(), {}, ask));
+		const signedIn = await answered(request(handle(), { cookies: valid }, ask));
+		const noSession = await answered(request(handle(), { cookies: garbled }, ask));
+		fake.state.token = 'ok';
+		const stored = await fake.sessionFor(user, { exp: Math.floor(Date.now() / 1000) - 60 });
+		const refused = await answered(
+			request(handle(), { cookies: fake.cookiesFor({ ...stored, expires_at: 1, refresh_token: 'used-up' }) }, ask)
+		);
+
+		expect(visitor.result).toEqual({ user: null, unavailable: false });
+		expect(signedIn.result).toEqual({ user: 'kari@example.com', unavailable: false });
+		expect(noSession.result).toEqual({ user: null, unavailable: false });
+		expect(refused.result).toEqual({ user: null, unavailable: false });
+	});
+
+	test('without the hook it stops instead of guessing', () => {
+		expect(() => withEvent({ locals: {} }, () => authUnavailable())).toThrow(/supabaseAuth\(\) has not run/);
 	});
 
 	test('a short failure of the network is ridden out: the request is signed in', async () => {
