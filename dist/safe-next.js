@@ -66,10 +66,10 @@ export function nextOr(next, fallback, loginPath, allowNext) {
         return fallback;
     return path;
 }
-/** The rule the app gave `supabaseAuth()`, when this runs in a request the hook has seen. */
-function ruleOfRequest() {
+/** What the app gave `supabaseAuth()`, when this runs in a request the hook has seen. */
+function ofRequest() {
     try {
-        return getContext(getRequestEvent()).allowNext;
+        return getContext(getRequestEvent());
     }
     catch {
         return null;
@@ -78,12 +78,14 @@ function ruleOfRequest() {
 /**
  * `next` when it is a path on this site, parsed the way a browser parses it;
  * otherwise the fallback. Never the login page itself, and never a path the
- * `allowNext` of `supabaseAuth()` refuses. That rule is read from the request:
- * call this where SvelteKit knows the request (a load, an action, a remote
- * function, a hook after `supabaseAuth()`).
+ * `allowNext` of `supabaseAuth()` refuses. That rule and the `loginPath` of
+ * the hook are read from the request: call this where SvelteKit knows the
+ * request (a load, an action, a remote function, a hook after
+ * `supabaseAuth()`).
  */
 export function safeNext(next, options = {}) {
-    return nextOr(next, options.fallback ?? '/', options.loginPath ?? '/login', ruleOfRequest());
+    const app = ofRequest();
+    return nextOr(next, options.fallback ?? '/', options.loginPath ?? app?.loginPath ?? '/login', app?.allowNext ?? null);
 }
 /** The path and query of a request, without the marks SvelteKit adds to a form post. */
 export function pageOf(url) {

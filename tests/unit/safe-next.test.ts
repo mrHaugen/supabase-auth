@@ -174,3 +174,39 @@ describe('the app limits where `next` may lead', () => {
 		expect(next('/oauth/authorize')).toBe('/oauth/authorize');
 	});
 });
+
+// The app names its login page once, on the hook. `safeNext` reads it from the
+// request, as it reads `allowNext`, so the page is never returned to.
+describe('the login page is the one the app named on the hook', () => {
+	async function inApp(value: string, options: Parameters<typeof safeNext>[1] = {}): Promise<string> {
+		const handle = makeHandle({ loginPath: '/sign-in' });
+		const outcome = await request(handle, {}, () => safeNext(value, { fallback: DEFAULT, ...options }));
+		if (outcome.thrown) throw outcome.thrown;
+		return outcome.result!;
+	}
+
+	test.each(['/sign-in', '/sign-in/', '/sign-in?next=/app', '/sign-in/code', '/a/../sign-in', '/%73ign-in'])(
+		'%j is never returned to',
+		async (value) => {
+			expect(await inApp(value)).toBe(DEFAULT);
+		}
+	);
+
+	test('/login is a page like any other in that app', async () => {
+		expect(await inApp('/login')).toBe('/login');
+		expect(await inApp('/sign-in-help')).toBe('/sign-in-help');
+	});
+
+	test('the option still wins when it is given', async () => {
+		expect(await inApp('/sign-in', { loginPath: '/enter' })).toBe('/sign-in');
+		expect(await inApp('/enter', { loginPath: '/enter' })).toBe(DEFAULT);
+	});
+
+	test('an app that names none, and code outside a request, have /login', async () => {
+		const outcome = await request(makeHandle(), {}, () => safeNext('/login', { fallback: DEFAULT }));
+
+		expect(outcome.result).toBe(DEFAULT);
+		expect(next('/login')).toBe(DEFAULT);
+		expect(next('/sign-in')).toBe('/sign-in');
+	});
+});

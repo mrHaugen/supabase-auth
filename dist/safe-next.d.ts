@@ -2,7 +2,10 @@ import type { AllowNext } from './types.js';
 export type SafeNextOptions = {
     /** The page to use when `next` is refused. Default `/`. */
     fallback?: string;
-    /** The login page, which is never returned to. Default `/login`. */
+    /**
+     * The login page, which is never returned to. Default: the `loginPath` of
+     * `supabaseAuth()`, read from the request, and `/login` outside one.
+     */
     loginPath?: string;
 };
 /**
@@ -15,9 +18,10 @@ export declare function nextOr(next: string | null | undefined, fallback: string
 /**
  * `next` when it is a path on this site, parsed the way a browser parses it;
  * otherwise the fallback. Never the login page itself, and never a path the
- * `allowNext` of `supabaseAuth()` refuses. That rule is read from the request:
- * call this where SvelteKit knows the request (a load, an action, a remote
- * function, a hook after `supabaseAuth()`).
+ * `allowNext` of `supabaseAuth()` refuses. That rule and the `loginPath` of
+ * the hook are read from the request: call this where SvelteKit knows the
+ * request (a load, an action, a remote function, a hook after
+ * `supabaseAuth()`).
  */
 export declare function safeNext(next: string | null | undefined, options?: SafeNextOptions): string;
 /** The path and query of a request, without the marks SvelteKit adds to a form post. */

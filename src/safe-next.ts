@@ -3,7 +3,7 @@
 // taken, and everything that redirects to a `next` goes through it.
 
 import { getRequestEvent } from '$app/server';
-import { getContext } from './context.js';
+import { getContext, type RequestContext } from './context.js';
 import { logThrown } from './log.js';
 import type { AllowNext } from './types.js';
 
@@ -14,7 +14,10 @@ const LONGEST = 2000;
 export type SafeNextOptions = {
 	/** The page to use when `next` is refused. Default `/`. */
 	fallback?: string;
-	/** The login page, which is never returned to. Default `/login`. */
+	/**
+	 * The login page, which is never returned to. Default: the `loginPath` of
+	 * `supabaseAuth()`, read from the request, and `/login` outside one.
+	 */
 	loginPath?: string;
 };
 
@@ -83,10 +86,10 @@ export function nextOr(
 	return path;
 }
 
-/** The rule the app gave `supabaseAuth()`, when this runs in a request the hook has seen. */
-function ruleOfRequest(): AllowNext | null {
+/** What the app gave `supabaseAuth()`, when this runs in a request the hook has seen. */
+function ofRequest(): Pick<RequestContext, 'allowNext' | 'loginPath'> | null {
 	try {
-		return getContext(getRequestEvent()).allowNext;
+		return getContext(getRequestEvent());
 	} catch {
 		return null;
 	}
@@ -95,12 +98,14 @@ function ruleOfRequest(): AllowNext | null {
 /**
  * `next` when it is a path on this site, parsed the way a browser parses it;
  * otherwise the fallback. Never the login page itself, and never a path the
- * `allowNext` of `supabaseAuth()` refuses. That rule is read from the request:
- * call this where SvelteKit knows the request (a load, an action, a remote
- * function, a hook after `supabaseAuth()`).
+ * `allowNext` of `supabaseAuth()` refuses. That rule and the `loginPath` of
+ * the hook are read from the request: call this where SvelteKit knows the
+ * request (a load, an action, a remote function, a hook after
+ * `supabaseAuth()`).
  */
 export function safeNext(next: string | null | undefined, options: SafeNextOptions = {}): string {
-	return nextOr(next, options.fallback ?? '/', options.loginPath ?? '/login', ruleOfRequest());
+	const app = ofRequest();
+	return nextOr(next, options.fallback ?? '/', options.loginPath ?? app?.loginPath ?? '/login', app?.allowNext ?? null);
 }
 
 /** The path and query of a request, without the marks SvelteKit adds to a form post. */
