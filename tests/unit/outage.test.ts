@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { authUnavailable, isSignedInHint, optionalUser, protect, requireUser } from '../../src/index.ts';
 import { load } from '../../src/layout-server.ts';
 import { makeHandle, request, sequence } from './helpers/app.ts';
+import { answered } from './helpers/clock.ts';
 import { COOKIE_NAME, createFakeSupabase, type FakeSupabase, type FakeUser } from './helpers/fake-supabase.ts';
 import { withEvent } from './stubs/app-server.ts';
 
@@ -19,24 +20,10 @@ let user: FakeUser;
 beforeEach(async () => {
 	fake = await createFakeSupabase();
 	user = fake.addUser('kari@example.com');
-	// auth-js waits between its tries: the clock is the test's.
+	// auth-js waits between its tries: the clock is the test's, and `answered` moves it.
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 });
 afterEach(() => vi.useRealTimers());
-
-/** Lets the time pass until the request is answered, and tells how long that took. */
-async function answered<T>(pending: Promise<T>): Promise<T & { waited: number }> {
-	const started = Date.now();
-	let done = false;
-	const settled = pending.finally(() => (done = true));
-	settled.catch(() => {});
-	while (!done) {
-		await vi.advanceTimersByTimeAsync(50);
-		await new Promise((resolve) => setImmediate(resolve));
-		if (Date.now() - started > 120_000) throw new Error('the request was not answered in two minutes');
-	}
-	return { ...(await settled), waited: Date.now() - started };
-}
 
 /** The cookies of a session whose access token ran out `ago` seconds ago; its refresh token works. */
 async function expired(ago = 3600): Promise<Cookie[]> {

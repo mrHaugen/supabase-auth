@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { sendCode, verifyCode } from '../../src/index.ts';
 import { makeHandle, request } from './helpers/app.ts';
+import { answered } from './helpers/clock.ts';
 import { COOKIE_NAME, createFakeSupabase, SECRET_KEY, type FakeSupabase } from './helpers/fake-supabase.ts';
 import { send, verify } from './helpers/login.ts';
 import { setDev } from './stubs/app-env.ts';
@@ -366,42 +367,38 @@ describe('the app refuses by user after a correct code', () => {
 	});
 
 	test.each([
-		['does not answer', 'hang', (): boolean => false, 'notAllowed'],
-		['cannot be reached', 'unreachable', (): boolean => false, 'notAllowed'],
+		['does not answer', 'hang', (): boolean => false, 'notAllowed', 3000],
+		['cannot be reached', 'unreachable', (): boolean => false, 'notAllowed', 0],
 		[
 			'does not answer, after a failure of `allow`',
 			'hang',
 			(): boolean => {
 				throw new Error('down');
 			},
-			'tryAgain'
+			'tryAgain',
+			3000
 		]
 	] as const)(
 		'when Supabase %s as the session is ended, the refusal is answered and the cookies are removed all the same',
-		async (_name, behaviour, allow, error) => {
+		async (_name, behaviour, allow, error, wait) => {
 			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 			try {
 				fake.state.logout = behaviour;
 				const other = fake.cookiesFor(await fake.sessionFor(fake.addUser('other@example.com')));
-				const started = Date.now();
 
-				let settled = false;
-				const pending = verify('kari@example.com', '123456', { allow }, { cookies: other, handle: withHint() }).finally(
-					() => (settled = true)
+				// On a clock that stands still while the tokens are signed and checked:
+				// what is measured is the wait for Supabase, not the speed of the machine.
+				const { result, jar, redirectedTo, waited } = await answered(
+					verify('kari@example.com', '123456', { allow }, { cookies: other, handle: withHint() }),
+					{ limit: 60_000 }
 				);
-				while (!settled && Date.now() - started < 60_000) {
-					await vi.advanceTimersByTimeAsync(250);
-					await new Promise((resolve) => setImmediate(resolve));
-				}
-				expect(settled, 'the form was answered').toBe(true);
-				const { result, jar, redirectedTo } = await pending;
 
 				expect(result).toEqual({ ok: false, error, email: 'kari@example.com' });
 				expect(redirectedTo).toBeNull();
 				expect(sessionCookies(jar)).toEqual([]);
 				expect(fake.callsTo(LOGOUT)).toHaveLength(1);
-				// The patience of `signOut()`, three seconds, and the steps this clock takes around it.
-				expect(Date.now() - started).toBeLessThan(6000);
+				// The patience of `signOut()`: three seconds for a Supabase that does not answer, and no more.
+				expect(waited).toBe(wait);
 			} finally {
 				vi.useRealTimers();
 			}
