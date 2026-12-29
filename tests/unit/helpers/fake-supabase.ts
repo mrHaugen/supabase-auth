@@ -70,7 +70,14 @@ export async function createFakeSupabase() {
 	// What a refresh keeps of a session: the user and how the session began.
 	const refreshTokens = new Map<string, { user: FakeUser; amr: unknown }>();
 	const lock = new Map<string, LockRow>();
-	const calls: { method: string; path: string; body: unknown; authorization: string | null }[] = [];
+	const calls: {
+		method: string;
+		path: string;
+		body: unknown;
+		authorization: string | null;
+		/** The schema a request to the database names: the profile header PostgREST reads. */
+		schema: string | null;
+	}[] = [];
 	const state = {
 		otp: new Map<string, Behaviour>(), // by email; default 'ok' for known, 'unknown' otherwise
 		verify: 'ok' as Behaviour,
@@ -185,7 +192,8 @@ export async function createFakeSupabase() {
 		const authorization = request.headers.get('authorization');
 		const text = request.method === 'GET' ? '' : await request.text();
 		const body = text ? JSON.parse(text) : null;
-		calls.push({ method: request.method, path, body, authorization });
+		const schema = request.headers.get('content-profile') ?? request.headers.get('accept-profile');
+		calls.push({ method: request.method, path, body, authorization, schema });
 		const isSecret = authorization === `Bearer ${SECRET_KEY}`;
 		const delay = state.slow.get(path);
 		if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -298,12 +306,19 @@ export async function createFakeSupabase() {
 			return json({ action_link: 'https://link.invalid', email_otp: code, hashed_token: 'h' });
 		}
 
-		if (path.startsWith('/rest/v1/rpc/')) {
+		// The lock functions of the migration: in `public`, for the secret key only.
+		if (path.startsWith('/rest/v1/rpc/mrhaugen_auth_')) {
+			if (schema !== 'public') {
+				return json({ code: 'PGRST202', message: `no such function in the schema ${schema}` }, 404);
+			}
 			if (!isSecret) return json({ code: '42501', message: 'permission denied' }, 403);
 			if (state.lockRpc === 'unreachable') throw new TypeError('fetch failed');
 			if (state.lockRpc === 'serverError') return json({ code: 'XX000', message: 'boom' }, 500);
 			return json(lockRpc(path.slice('/rest/v1/rpc/'.length), String(body.p_email).trim().toLowerCase()));
 		}
+
+		// The app's own tables and functions, in whatever schema it names: empty.
+		if (path.startsWith('/rest/v1/')) return json([]);
 
 		return json({ msg: `not found: ${path}` }, 404);
 	}

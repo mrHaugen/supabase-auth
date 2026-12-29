@@ -2,6 +2,11 @@
 //
 //   export const load = browserClient<Database>({ url, publishableKey });
 //
+// and for an app with a schema of its own, which names it in the type and in
+// the option:
+//
+//   export const load = browserClient<Database, 'shop'>({ url, publishableKey, schema: 'shop' });
+//
 // It makes the Supabase client in the browser only, where it reads the
 // session from the cookies itself. On the server `supabase` is null: use
 // `locals.supabase` there. This file is the only part of the package a
@@ -9,13 +14,6 @@
 import { createBrowserClient } from '@supabase/ssr';
 import { browser } from '$app/env';
 import { sessionCookieOptions } from './cookies.js';
-/**
- * `Data` is what the root `+layout.server.ts` gives. Leave it out when that
- * file exports the load of this package, as the README shows: pages then know
- * the type of `user` in their data. An app whose server load gives more names its type:
- * `browserClient<Database, LayoutServerData>(…)`.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the default of supabase-js itself
 export function browserClient(options) {
     // SvelteKit reads the type of page data off this function as it is
     // exported, so it says what it returns without the help of its caller.
@@ -24,6 +22,7 @@ export function browserClient(options) {
         event.depends('supabase:auth');
         const supabase = browser
             ? createBrowserClient(options.url, options.publishableKey, {
+                db: { schema: options.schema || 'public' },
                 // As the server sets them, `Secure` included: the client in the
                 // browser writes the cookies again each time it refreshes the token.
                 cookieOptions: sessionCookieOptions(true)

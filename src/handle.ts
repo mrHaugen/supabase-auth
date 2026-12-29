@@ -5,6 +5,7 @@ import { setContext, type RequestContext } from './context.js';
 import { clearSiteHint, hasAuthCookie, isSignedInHint, sessionCookieOptions } from './cookies.js';
 import { patientFetch } from './refresh.js';
 import { createSecretApi } from './secret.js';
+import type { SchemaOf } from './database.js';
 import type { Auth, AuthLocals, SupabaseAuthOptions } from './types.js';
 
 type Claims = Record<string, unknown>;
@@ -155,9 +156,14 @@ async function withRefusalStatus(response: Response, status: 401 | 503): Promise
  * in `handle`. It sets `locals.supabase`, the Supabase client of the request,
  * and `locals.auth`, the verified identity or null.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the default of supabase-js itself
-export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Handle {
+export function supabaseAuth<
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the default of supabase-js itself
+	Database = any,
+	SchemaName extends SchemaOf<Database> = SchemaOf<Database>
+>(options: SupabaseAuthOptions<SchemaName>): Handle {
 	const { url, publishableKey } = options;
+	// The schema of the app's own tables. The lock has its own client, which reads `public`.
+	const schema = (options.schema || 'public') as SchemaName;
 	const browserClient = options.browserClient === true;
 	const siteHint = options.siteHint ?? null;
 	const loginPath = options.loginPath ?? '/login';
@@ -185,7 +191,8 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 		};
 		// While the hook finds out who this is, what the client wants to write waits.
 		let held: SessionCookie[] | null = [];
-		const supabase = createServerClient<Database>(url, publishableKey, {
+		const supabase = createServerClient<Database, SchemaName>(url, publishableKey, {
+			db: { schema },
 			global: { fetch: patientFetch() },
 			cookieOptions: cookieOptions(),
 			cookies: {
@@ -203,8 +210,8 @@ export function supabaseAuth<Database = any>(options: SupabaseAuthOptions): Hand
 
 		const auth = claims && authOf(claims);
 		const accepted = auth !== null && accepts(signInMethods(claims?.amr));
-		const locals = event.locals as AuthLocals<Database>;
-		locals.supabase = supabase as AuthLocals<Database>['supabase'];
+		const locals = event.locals as AuthLocals<Database, SchemaName>;
+		locals.supabase = supabase;
 		locals.auth = auth;
 
 		const context: RequestContext = {

@@ -1,6 +1,6 @@
 import { authUnavailable, optionalUser, protect, supabaseAuth } from '@mrhaugen/supabase-auth';
 import { sequence, type Handle } from '@sveltejs/kit/hooks';
-import { SUPABASE_SECRET_KEY } from '$app/env/private';
+import { APP_SCHEMA, SUPABASE_SECRET_KEY } from '$app/env/private';
 import { PUBLIC_BROWSER_CLIENT, PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
 
 // A hook of the app's own, after `supabaseAuth()`: it reads who is signed in,
@@ -15,6 +15,8 @@ export const handle = sequence(
 		url: PUBLIC_SUPABASE_URL,
 		publishableKey: PUBLIC_SUPABASE_PUBLISHABLE_KEY,
 		secretKey: SUPABASE_SECRET_KEY,
+		// The schema of the app's own tables; the lock is in `public` whatever this is.
+		schema: APP_SCHEMA,
 		browserClient: PUBLIC_BROWSER_CLIENT,
 		// Host-only here; an app with a website on its root domain names that domain.
 		siteHint: {},

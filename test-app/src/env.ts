@@ -8,6 +8,8 @@ export const variables = defineEnvVars({
 	SUPABASE_SECRET_KEY: { schema: (value) => value ?? '' },
 	/** `true`: the app also makes a Supabase client in the browser. */
 	PUBLIC_BROWSER_CLIENT: { public: true, schema: (value) => value === 'true' },
+	/** The schema the app keeps its tables in. Default `public`. */
+	APP_SCHEMA: { schema: (value) => value || 'public' },
 	/** Who may get a code: `invited` (the default), `all`, or `list` for the app's own list. */
 	NEW_USERS: { schema: (value) => value ?? 'invited' }
 });

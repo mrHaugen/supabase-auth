@@ -13,6 +13,8 @@ export type AppOptions = {
 	browserClient: boolean;
 	/** The app's `newUsers`: only invited users, or its own list (everyone but `refused…`). */
 	newUsers: 'invited' | 'list';
+	/** The schema the app keeps its tables in: what it passes as `schema` to `supabaseAuth()`. */
+	schema: string;
 	/** The file the app's server writes its output to. */
 	serverLog: string;
 	/** Where the app reaches Supabase, when that is not the stack itself (see `outage.spec.ts`). */
@@ -124,6 +126,7 @@ export const test = base.extend<
 	],
 	browserClient: [false, { option: true }],
 	newUsers: ['invited', { option: true }],
+	schema: ['public', { option: true }],
 	serverLog: ['', { option: true }],
 	supabaseUrl: [stack.supabaseUrl, { option: true }],
 	// The cookies are named after the address the app knows Supabase by.

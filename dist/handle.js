@@ -144,9 +144,10 @@ async function withRefusalStatus(response, status) {
  * in `handle`. It sets `locals.supabase`, the Supabase client of the request,
  * and `locals.auth`, the verified identity or null.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the default of supabase-js itself
 export function supabaseAuth(options) {
     const { url, publishableKey } = options;
+    // The schema of the app's own tables. The lock has its own client, which reads `public`.
+    const schema = (options.schema || 'public');
     const browserClient = options.browserClient === true;
     const siteHint = options.siteHint ?? null;
     const loginPath = options.loginPath ?? '/login';
@@ -172,6 +173,7 @@ export function supabaseAuth(options) {
         // While the hook finds out who this is, what the client wants to write waits.
         let held = [];
         const supabase = createServerClient(url, publishableKey, {
+            db: { schema },
             global: { fetch: patientFetch() },
             cookieOptions: cookieOptions(),
             cookies: {

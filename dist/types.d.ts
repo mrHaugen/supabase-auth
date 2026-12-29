@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { DefaultSchema, SchemaOf } from './database.js';
 /** Who a request is, from the verified claims of its access token. */
 export type Auth = {
     readonly userId: string;
@@ -24,13 +25,18 @@ export type Auth = {
  * 	}
  * }
  * ```
+ *
+ * An app with a schema of its own (`supabaseAuth({ schema })`) names it here
+ * too, and `from()` and `rpc()` know its tables and functions:
+ * `AuthLocals<Database, 'shop'>`.
  */
-export type AuthLocals<Database = any> = {
+export type AuthLocals<Database = any, SchemaName extends SchemaOf<Database> = DefaultSchema<Database>> = {
     /**
      * The Supabase client of this request: the publishable key and the session
-     * in the cookies, also when the guards treat that session as nobody.
+     * in the cookies, also when the guards treat that session as nobody. It
+     * reads the schema the app named on the hook, `public` when it named none.
      */
-    supabase: SupabaseClient<Database>;
+    supabase: SupabaseClient<Database, SchemaName>;
     /**
      * What the verified token says, or null without one. Ask `requireUser()` or
      * `optionalUser()` whether someone is signed in: they also know which
@@ -39,7 +45,7 @@ export type AuthLocals<Database = any> = {
      */
     auth: Auth | null;
 };
-export type SupabaseAuthOptions = {
+export type SupabaseAuthOptions<SchemaName extends string = string> = {
     /** The address of the Supabase project. */
     url: string;
     /** The publishable key (`sb_publishable_…`), or the legacy anon key. */
@@ -49,6 +55,17 @@ export type SupabaseAuthOptions = {
      * and for replacing a one-time code, nothing else.
      */
     secretKey: string;
+    /**
+     * The schema `locals.supabase` reads and calls functions in, for an app
+     * that keeps its tables in a schema of its own, as apps that share a
+     * project do. Default `public`. The schema must be among those the
+     * project's API exposes. Name it in the types too:
+     * `AuthLocals<Database, 'shop'>`.
+     *
+     * The sign-in lock is not the app's: its functions are in `public` and are
+     * called there, whatever is named here.
+     */
+    schema?: SchemaName;
     /**
      * `true` when the app also makes a Supabase client in the browser: the
      * session cookies are then readable by scripts. Default `false`: httpOnly.
