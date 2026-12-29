@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.0
+
+What the next app needs: it shares a Supabase project with other apps and keeps its tables in a schema of its own.
+Everything is new and optional; an app on 0.4.0 changes nothing.
+
+### Added
+
+- `supabaseAuth({ schema })`: the schema `locals.supabase` reads tables and calls functions in. Default `public`, as
+  before. The types follow: `AuthLocals<Database, 'shop'>` gives a client whose `from()` and `rpc()` know the tables
+  and functions of `shop`, and `supabaseAuth<Database>({ schema })` takes only the name of a schema of `Database`.
+- `browserClient({ schema })` in `/layout`, for the client in the browser:
+  `browserClient<Database, 'shop'>({ …, schema: 'shop' })`, and `browserClient<Database, 'shop', LayoutServerData>(…)`
+  for an app whose server load gives more than `user`. `browserClient<Database>(…)` and
+  `browserClient<Database, LayoutServerData>(…)` mean what they meant.
+- README: a schema of its own under shared projects, and that `protect` is not asked when the browser changes page
+  without a server load (a `+layout.server.ts` in the group that calls `requireUser()` is).
+
+### Not changed
+
+- The lock. Its functions are in `public` and are called there, with the package's own client, whatever the app's
+  schema is. The migration is the same file.
+
+### Fixed
+
+- Tests of this repo that depended on the speed of the machine: under a fake clock, the time real cryptography took
+  was counted as time waited for Supabase. The clock now moves only when a request waits for a timer.
+
+### An app on 0.4.0
+
+1. Install `#v0.5.0`. The migration has not changed.
+2. Nothing must change in the code.
+3. An app with its tables in a schema of its own: name it on the hook (`schema: 'shop'`), in `app.d.ts`
+   (`AuthLocals<Database, 'shop'>`) and, with `browserClient: true`, in `+layout.ts`. Calls that named the schema
+   themselves, `locals.supabase.schema('shop').from(…)`, go on working and can drop the `.schema('shop')`.
+4. If the pages of a protected group have no load on the server, give the group a `+layout.server.ts` that calls
+   `requireUser()` (README, step 1).
+
 ## 0.4.0
 
 What the next app needs: it decides who gets a code with a list of its own, and reads who is signed in from its own

@@ -9,12 +9,12 @@ roles, onboarding, pages and texts stay in the app.
 - Sign-in with a one-time code by email, with a lock after five wrong codes.
 - Guards for pages and for remote functions, a safe `next`, and a sign-out that cleans up.
 
-Version 0.4.0. The API may change before 1.0. `CHANGELOG.md` says what an app on an older version must change.
+Version 0.5.0. The API may change before 1.0. `CHANGELOG.md` says what an app on an older version must change.
 
 ## Install
 
 ```sh
-pnpm add github:mrHaugen/supabase-auth#v0.4.0 @supabase/supabase-js
+pnpm add github:mrHaugen/supabase-auth#v0.5.0 @supabase/supabase-js
 ```
 
 It needs `@sveltejs/kit` 3 with remote functions turned on (`experimental: { remoteFunctions: true }` in the
@@ -69,6 +69,24 @@ app must know in two places:
   `await resolve(event)` throws; a hook after it does not run. A header the app sets on the response in its own hook is
   therefore on every page, and not on the 303 or the 503 of `protect`. (What `requireUser()` throws in a load or a
   remote function does come back as a response.)
+
+**`protect` is asked when a request reaches the server, and only then.** A page asked for by its address always
+does. A link inside the app does not when the page it leads to has no load on the server: the browser changes page by
+itself, the hook does not run, and a visitor sees the page without its data. (The data is safe either way: remote
+functions and loads check for themselves.) Give the group a server load, which makes the browser ask the server when
+it goes into the group, and let that load ask too:
+
+```ts
+// src/routes/(app)/+layout.server.ts
+import { requireUser } from '@mrhaugen/supabase-auth';
+
+export const load = () => {
+	requireUser(); // a link into the group: to /login?next=…, as `protect` does for the address
+};
+```
+
+It is asked when the browser goes into the group, not again for each page inside it: a session that ends while the
+visitor is there is met by the next load or remote function that asks.
 
 A hook that sets headers goes first, so that it gets every response there is, also those `supabaseAuth()` has marked
 `private, no-store`:
@@ -267,15 +285,16 @@ email service sends 2 emails an hour for the whole project: use custom SMTP.
 
 ## Options
 
-| `supabaseAuth()`        |                                                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `url`, `publishableKey` | The project and its publishable key.                                                                          |
-| `secretKey`             | Used on the server for the lock and for replacing a code, nothing else.                                       |
-| `browserClient`         | `true`: the cookies are readable by scripts, for a Supabase client in the browser. Default `false`: httpOnly. |
-| `siteHint: { domain? }` | Sets `signed_in=1` while someone is signed in, for a website on `domain`. No token, no access.                |
-| `loginPath`             | Default `/login`.                                                                                             |
-| `allowSignInWith`       | Ways to sign in that count besides a code or a link by email: `['password', 'oauth']`, or `'any'`.            |
-| `allowNext`             | `(path) => boolean`: which paths a `next` may lead to. See [Where `next` may lead](#where-next-may-lead).     |
+| `supabaseAuth()`        |                                                                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `url`, `publishableKey` | The project and its publishable key.                                                                                  |
+| `secretKey`             | Used on the server for the lock and for replacing a code, nothing else.                                               |
+| `schema`                | The schema `locals.supabase` reads and calls functions in. Default `public`. See [Shared projects](#shared-projects). |
+| `browserClient`         | `true`: the cookies are readable by scripts, for a Supabase client in the browser. Default `false`: httpOnly.         |
+| `siteHint: { domain? }` | Sets `signed_in=1` while someone is signed in, for a website on `domain`. No token, no access.                        |
+| `loginPath`             | Default `/login`.                                                                                                     |
+| `allowSignInWith`       | Ways to sign in that count besides a code or a link by email: `['password', 'oauth']`, or `'any'`.                    |
+| `allowNext`             | `(path) => boolean`: which paths a `next` may lead to. See [Where `next` may lead](#where-next-may-lead).             |
 
 | Elsewhere                                 |                                                                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -302,7 +321,8 @@ export const load = browserClient<Database>({
 ```
 
 Pages then know the types of `data.user` and `data.supabase` (null on the server). An app whose `+layout.server.ts`
-gives more than `user` names that type: `browserClient<Database, LayoutServerData>(…)`.
+gives more than `user` names that type: `browserClient<Database, LayoutServerData>(…)`. An app with a schema of its
+own names it here too, see [Shared projects](#shared-projects).
 
 The client tells when the session changes in the browser. When it names another user than the server did, the app runs
 the loads again: both layout loads depend on `supabase:auth`. What the client says is a reason to ask the server, never
@@ -390,6 +410,38 @@ means «has a user in the project», not «was invited to this app». An app tha
 `newUsers` to both `sendCode` and `verifyCode`, and still checks membership itself wherever it reads data. `notAllowed`
 is only ever said after a correct code. A list keyed on the user id is asked with `allow` of `verifyCode`. Run the
 migration once per project; the lock is shared, which is what you want.
+
+**A schema of its own.** Apps that share a project often keep their tables apart, each in a schema of its own. Such an
+app names its schema on the hook, and `locals.supabase` reads tables and calls functions there instead of in `public`:
+
+```ts
+// src/hooks.server.ts
+supabaseAuth<Database>({ url, publishableKey, secretKey, schema: 'shop' });
+```
+
+```ts
+// src/app.d.ts: `from()` and `rpc()` know the tables and functions of `shop`
+interface Locals extends AuthLocals<Database, 'shop'> {}
+```
+
+```ts
+// src/routes/+layout.ts, with `browserClient: true`: the name in the type and in the option
+export const load = browserClient<Database, 'shop'>({ url, publishableKey, schema: 'shop' });
+// with data of the app's own from `+layout.server.ts`:
+// browserClient<Database, 'shop', LayoutServerData>({ …, schema: 'shop' })
+```
+
+The name is written in each place: the option decides where the client reads, the type what TypeScript knows, and
+nothing ties the hook to `app.d.ts`. An app without a `Database` type passes the option alone. An app that names no
+schema writes what it wrote before, and reads `public`.
+
+- The schema must be among those the project's API exposes (`[api] schemas` in `config.toml`, «Exposed schemas» in the
+  dashboard), and the roles `anon` and `authenticated` need `usage` on it. Row level security is the app's, as in
+  `public`.
+- A table of another schema is still within reach: `locals.supabase.schema('public').from(…)`.
+- **The lock stays in `public`.** The migration puts its four functions there, and the package calls them there with a
+  client of its own, whatever the app's schema is. Do not move them, and keep `public` among the exposed schemas.
+- Sign-in itself has no schema: users, sessions and codes are the project's.
 
 ## Sign-out and tokens
 
