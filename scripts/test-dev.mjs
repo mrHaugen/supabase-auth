@@ -120,4 +120,9 @@ try {
 	throw error;
 } finally {
 	process.kill(-server.pid, 'SIGTERM');
+	// The two users of this run are removed, so the local stack does not fill up.
+	const { data } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+	for (const user of data?.users ?? []) {
+		if (user.email === email || user.email === newEmail) await admin.auth.admin.deleteUser(user.id);
+	}
 }

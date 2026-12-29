@@ -36,8 +36,31 @@ export const visitor = () =>
 		auth: { persistSession: false, autoRefreshToken: false }
 	});
 
-/** An address nobody has used before. */
-export const newAddress = (name = 'user') => `${name}-${randomUUID().slice(0, 13)}@example.com`;
+// What the running test has made, so it can be removed again: every address
+// of a test comes from `newAddress`, and an anonymous user has none.
+const madeAddresses = new Set<string>();
+const madeUserIds = new Set<string>();
+
+/** An address nobody has used before. A user it gets is removed after the test. */
+export function newAddress(name = 'user'): string {
+	const email = `${name}-${randomUUID().slice(0, 13)}@example.com`;
+	madeAddresses.add(email);
+	return email;
+}
+
+/** Removes the users the test made, however they came to be: by the test, by the app or by Supabase. */
+async function removeMadeUsers(): Promise<void> {
+	if (madeAddresses.size + madeUserIds.size === 0) return;
+	const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+	if (error) throw error;
+	for (const user of data.users) {
+		if (!madeUserIds.has(user.id) && !(user.email && madeAddresses.has(user.email))) continue;
+		const removed = await admin.auth.admin.deleteUser(user.id);
+		if (removed.error) throw new Error(`Could not remove a user the test made: ${removed.error.message}`);
+	}
+	madeAddresses.clear();
+	madeUserIds.clear();
+}
 
 /** A user that exists in the Supabase project, as if invited (or made by another app that shares it). */
 export async function newUser(name = 'user'): Promise<string> {
@@ -87,8 +110,18 @@ export const test = base.extend<
 		anonymous: () => ReturnType<typeof signInAnonymously>;
 		/** Gives the browser a session started with the user's password. */
 		signedInWithPassword: (user: { email: string; password: string }) => ReturnType<typeof signInWithPassword>;
+		/** Runs for every test: the users it made are removed when it is over. */
+		cleanUp: void;
 	}
 >({
+	cleanUp: [
+		// eslint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a fixture needs from this pattern
+		async ({}, use) => {
+			await use();
+			await removeMadeUsers();
+		},
+		{ auto: true }
+	],
 	browserClient: [false, { option: true }],
 	newUsers: ['invited', { option: true }],
 	serverLog: ['', { option: true }],
@@ -98,7 +131,11 @@ export const test = base.extend<
 		await use((email) => signIn(context, { ...stack, supabaseUrl, baseURL: baseURL!, browserClient, email }));
 	},
 	anonymous: async ({ context, baseURL, browserClient, supabaseUrl }, use) => {
-		await use(() => signInAnonymously(context, { ...stack, supabaseUrl, baseURL: baseURL!, browserClient }));
+		await use(async () => {
+			const session = await signInAnonymously(context, { ...stack, supabaseUrl, baseURL: baseURL!, browserClient });
+			madeUserIds.add(session.user.id);
+			return session;
+		});
 	},
 	signedInWithPassword: async ({ context, baseURL, browserClient, supabaseUrl }, use) => {
 		await use((user) =>

@@ -21,6 +21,8 @@ const apps = [
 
 export default defineConfig<AppOptions>({
 	testDir: 'tests/e2e',
+	// Fails the run when a test leaves a user behind in the stack.
+	globalSetup: './tests/e2e/leftover-users.ts',
 	fullyParallel: false,
 	workers: 1,
 	forbidOnly: Boolean(process.env.CI),
