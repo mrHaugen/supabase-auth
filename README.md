@@ -9,12 +9,12 @@ roles, onboarding, pages and texts stay in the app.
 - Sign-in with a one-time code by email, with a lock after five wrong codes.
 - Guards for pages and for remote functions, a safe `next`, and a sign-out that cleans up.
 
-Version 0.3.0. The API may change before 1.0. `CHANGELOG.md` says what an app on an older version must change.
+Version 0.4.0. The API may change before 1.0. `CHANGELOG.md` says what an app on an older version must change.
 
 ## Install
 
 ```sh
-pnpm add github:mrHaugen/supabase-auth#v0.3.0 @supabase/supabase-js
+pnpm add github:mrHaugen/supabase-auth#v0.4.0 @supabase/supabase-js
 ```
 
 It needs `@sveltejs/kit` 3 with remote functions turned on (`experimental: { remoteFunctions: true }` in the
@@ -88,6 +88,43 @@ No order puts the header on what `protect` throws. A header that must be on ever
 SvelteKit gives by itself. Do not catch the redirect in the hook and answer it with a `Response` of your own: SvelteKit
 puts the cookies of the request only on answers it makes, so the cookies `supabaseAuth()` wrote would be lost.
 
+**The app's own text for the 503.** Both error pages are the app's, and both know the status. `+error.svelte` asks
+`page.status`:
+
+```svelte
+<!-- src/routes/+error.svelte -->
+<script lang="ts">
+	import { page } from '$app/state';
+</script>
+
+{#if page.status === 503}
+	<h1>We cannot check who you are right now. Try again in a moment.</h1>
+{:else}
+	<h1>{page.status} {page.error?.message}</h1>
+{/if}
+```
+
+`src/error.html` is one file for every status and runs no code. SvelteKit writes the status into it, so the status can
+pick the text:
+
+```html
+<!-- src/error.html -->
+<style>
+	[data-status='503'] .other,
+	body:not([data-status='503']) .outage {
+		display: none;
+	}
+</style>
+<body data-status="%sveltekit.status%">
+	<h1 class="outage">We cannot check who you are right now. Try again in a moment.</h1>
+	<h1 class="other">%sveltekit.status% %sveltekit.error.message%</h1>
+</body>
+```
+
+A request that does not ask for HTML (`fetch` without an `accept` header) gets the 503 as JSON from SvelteKit, not this
+page. A hook of the app's own that reads who is signed in asks `authUnavailable()` to tell nobody from an outage, see
+[Sign-out and tokens](#sign-out-and-tokens).
+
 **2. The layout.** `data.user` is `{ id, email }` or null. No cookie or token goes into page data.
 
 ```ts
@@ -121,6 +158,11 @@ sent. So unless everyone gets a code (`newUsers: 'all'`), `{ ok: true }` is answ
 form came in, whatever happened. `sendCode({ answerAfter })` changes the time: keep it above what Supabase takes to
 send an email, since a slower answer is not cut short. Show the visitor that the form is working meanwhile.
 
+With a function as `newUsers`, only an address on the list is sent to Supabase, so only such an address can meet an
+outage there. `tryAgain` would then say «this address is on the list». It is answered as an address outside the list
+is, `{ ok: true }` at the same time, and the server logs the warning. With `'invited'` and `'all'` every address is
+sent to Supabase, and an outage asks them all to try again. A list that throws is `tryAgain` for everyone.
+
 An app whose access list is keyed on the user id, not the address, says no after a correct code with `allow`:
 
 ```ts
@@ -132,6 +174,15 @@ export const checkCode = form(
 
 It is asked with the user of the token Supabase answered with. Anything but `true` ends the session just made, removes
 the cookies and answers `notAllowed`; if it throws, the same and `tryAgain`. A wrong code never reaches it.
+
+**A correct code is used up when `allow` throws**, and when the list of `newUsers` throws in `verifyCode`: Supabase
+took the code before the app was asked. Typing it again gives `wrongCode`, and counts as an attempt. So on the code
+step, let the text for `tryAgain` offer a new code, and keep `allow` to something that seldom fails. (The other ways
+to `tryAgain` there, a lock that cannot be read and a Supabase that cannot be reached, leave the code as it was.)
+
+What `newUsers`, `allow` and `allowNext` throw is the app's: the message can hold the address of a database or of a
+person. The server logs which function failed and the name and the code of the error, never the message. An app that
+wants the message in its log catches the error itself, logs it and throws it on.
 
 A visitor who is signed in already is sent on by the page itself. Ask `optionalUser()`, not `locals.auth`, which also
 shows sessions the guards refuse and would send such a visitor back and forth:
@@ -146,9 +197,31 @@ export function load({ url }) {
 }
 ```
 
-A remote form keeps its answer for as long as the page's JavaScript lives: a visitor who leaves the login page and
-comes back meets the code step again. Give them a link that loads the page anew:
-`<a href="/login" data-sveltekit-reload>`.
+**A remote form keeps its answer until the page is loaded again.** Going to another page of the app and back is not
+a page load: a visitor who asked for a code, left and comes back to the login page meets the code step, for the address
+asked for before. That may be what the app wants. A login page that should start over must see to it itself, by having
+the page loaded anew, in the two places it is reached:
+
+```svelte
+<!-- src/routes/login/+page.svelte -->
+<script lang="ts">
+	import { afterNavigate } from '$app/navigation';
+	import { checkCode, requestCode } from './login.remote';
+
+	// Reached by a link or a redirect inside the app (anything but a page load, which is `enter`)
+	// with an answer left from before: load the page again. The address, `next` included, is kept.
+	afterNavigate(({ type }) => {
+		if (type !== 'enter' && (requestCode.result || checkCode.result)) location.reload();
+	});
+</script>
+
+<!-- On the code step: back to the first step. -->
+<a href="/login" data-sveltekit-reload>Use another address</a>
+```
+
+A link with `data-sveltekit-reload` loads the page it leads to, so nothing of the old answer is shown first; put it on
+the app's own links to the login page too if the short glimpse of the code step before the reload matters. Without
+JavaScript every visit is a page load, and the forms start over by themselves.
 
 **4. The app's own remote functions.** `protect` covers pages only. A remote call names its page in a header the caller
 writes, so every remote function that needs a sign-in checks for itself and answers 401:
@@ -163,20 +236,22 @@ export const { query: authedQuery, command: authedCommand, form: authedForm } = 
 import { optionalUser, requireUser, signOut } from '@mrhaugen/supabase-auth';
 
 const user = requireUser(); // page: redirect to login; remote call: 401
-const maybe = optionalUser(); // null when nobody is signed in
+const maybe = optionalUser(); // null when nobody is signed in, and while Supabase cannot say
+const outage = authUnavailable(); // true when that null is because Supabase cannot say
 export const signOutForm = form(signOut({ to: '/' })); // POST only
 ```
 
-An endpoint answers for itself too. `requireUser()` would redirect it to the login page, so it asks `optionalUser()`:
+An endpoint answers for itself too. `requireUser()` would redirect it to the login page, so it asks `optionalUser()`,
+and `authUnavailable()` to tell a visitor from an outage:
 
 ```ts
 // src/routes/api/me/+server.ts
-import { optionalUser } from '@mrhaugen/supabase-auth';
+import { authUnavailable, optionalUser } from '@mrhaugen/supabase-auth';
 import { error, json } from '@sveltejs/kit';
 
 export function GET() {
 	const user = optionalUser();
-	if (!user) error(401, 'Unauthorized');
+	if (!user) error(authUnavailable() ? 503 : 401);
 	return json({ email: user.email });
 }
 ```
@@ -211,7 +286,8 @@ email service sends 2 emails an hour for the whole project: use custom SMTP.
 | `verifyCode({ afterLogin, newUsers })`    | Pass the same function as `newUsers` here: it is asked again after a correct code.                |
 | `verifyCode({ allow })`                   | `({ userId, email }) => boolean`, asked after a correct code. Not `true`: `notAllowed`.           |
 | `signOut({ to })`                         | Default `/`.                                                                                      |
-| `safeNext(next, { fallback, loginPath })` | The one function that decides where a `next` may lead. It follows `allowNext`.                    |
+| `safeNext(next, { fallback, loginPath })` | The one function that decides where a `next` may lead. It follows `allowNext` and `loginPath`.    |
+| `authUnavailable()`                       | `true` while Supabase cannot say who the request is, which `optionalUser()` answers with null.    |
 | `isSignedInHint(cookies)`                 | Whether the hint cookie is set. A hint only.                                                      |
 
 With `browserClient: true`, add the load that makes the client, in the browser only:
@@ -262,8 +338,9 @@ supabaseAuth({ …, allowNext: (path) => !path.startsWith('/oauth/') });
 visitor who asks for such a page is sent to the login page without a `next`. The function is asked last, about a path
 that passed every other check, so it can refuse more than `safeNext` does, never less. It gets the path as the site
 routes it, without query or fragment: `/a/../oauth/x/` and `/%6Fauth/x` are both asked as `/oauth/x`. Only the answer
-`true` allows a path. `safeNext` reads the rule from the request, so call it where SvelteKit knows the request: a
-load, an action, a remote function.
+`true` allows a path. `safeNext` reads the rule from the request, and the `loginPath` of the hook with it, so call it
+where SvelteKit knows the request: a load, an action, a remote function, a hook after `supabaseAuth()`. A `loginPath`
+passed to `safeNext` itself still wins.
 
 ## Which sessions count
 
@@ -324,6 +401,28 @@ request tries for about a second and then keeps the cookies as they are. The tok
 `protect` and `requireUser()` answer 503, for pages and for remote calls, and `optionalUser()` gives null. A refresh
 token Supabase refuses is a sign-out, as before. The 503 of `protect` is shown with `src/error.html`, that of
 `requireUser()` in a load with `+error.svelte`.
+
+`optionalUser()` gives null for a visitor too. `authUnavailable()` tells the two apart: `true` only while Supabase
+cannot say who the request is. It works wherever SvelteKit knows the request: a load, an endpoint, a remote function,
+and a hook of the app's own after `supabaseAuth()`:
+
+```ts
+const own: Handle = ({ event, resolve }) => {
+	const user = optionalUser();
+	if (!user && authUnavailable()) {
+		// Not «signed out»: do not clear what the app keeps for the user, do not send them to sign up.
+	}
+	return resolve(event);
+};
+
+export const handle = sequence(supabaseAuth({ … }), own, protect({ groups: ['(app)'] }));
+```
+
+A token that has not run out is checked without Supabase, so its user is signed in through an outage and
+`authUnavailable()` is false.
+
+A sign-out never waits long for Supabase: `signOut()` gives it three seconds, and so does `verifyCode` when it ends
+the session of a user the app refused. The cookies are removed either way.
 
 ## Tests
 

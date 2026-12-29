@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.4.0
+
+What the next app needs: it decides who gets a code with a list of its own, and reads who is signed in from its own
+hook. One answer changes for such an app, and the log says less. Everything else is new and optional.
+
+### Changed
+
+- With a function as `newUsers`, `sendCode()` answers `{ ok: true }` after `answerAfter` when Supabase cannot be
+  reached, and the server warns that no code was sent. Before, an address on the list was answered `tryAgain` at once
+  and one outside it `{ ok: true }` later, so an outage told who is on the list. Only an address on the list is ever
+  sent to Supabase, so `{ ok: true }` is the one answer both can get without a request more. With `'invited'` and
+  `'all'` every address still gets `tryAgain`, and so does everyone when the list itself throws.
+- What `newUsers`, `allow` and `allowNext` throw is no longer written in the log: the message can hold a database
+  address or an email address. The log says which function failed and the name and the code of the error, when they
+  are plain words: `[supabase-auth] newUsers failed: PostgresError ECONNREFUSED`. The lines
+  `the access list failed: …` and `allowNext failed: <message>` are gone.
+- `safeNext()` reads `loginPath` from the request, as it reads `allowNext`: the login page the app named on the hook
+  is never returned to, without the app saying so twice. The option `loginPath` of `safeNext` still wins.
+
+### Fixed
+
+- A refusal after a correct code cannot hang. The sign-out that ends the session `verifyCode` has refused (by
+  `newUsers` or `allow`) waits three seconds for Supabase, as `signOut()` does, and the cookies are removed either
+  way. Before, it waited for as long as Supabase took.
+
+### Added
+
+- `authUnavailable()`: `true` while Supabase cannot say who the request is, which `optionalUser()` answers with null,
+  as it does for a visitor. For a hook after `supabaseAuth()`, a load, an endpoint and a remote function.
+  `optionalUser()` has not changed.
+- README: a login page that starts over (a remote form keeps its answer until the page is loaded again), a correct
+  code is used up when `allow` throws, the app's own text for the 503 in `+error.svelte` and `src/error.html`.
+- The end-to-end tests of this repo remove the users they make.
+
+### An app on 0.3.0
+
+1. Install `#v0.4.0`. The migration has not changed.
+2. Nothing must change in the code.
+3. With a function as `newUsers`: the first form now answers `{ ok: true }` during an outage of Supabase Auth, where
+   an address on the list got `tryAgain`. Watch the server's log for `no code was sent`.
+4. If anything reads the log for `the access list failed` or the message of an error from `newUsers`, `allow` or
+   `allowNext`: the lines are now `newUsers failed: <name> <code>`, `allow failed: …` and `allowNext failed: …`,
+   without the message. An app that wants the message catches the error in its own function, logs it and throws it on.
+5. With `loginPath` on the hook: `safeNext()` now refuses that page and takes `/login` as any other page. A
+   `loginPath` passed to `safeNext` can be removed.
+6. Where the app asks `optionalUser()` in a hook, a load or an endpoint and acts on null (clears something, answers
+   401, sends the visitor somewhere), ask `authUnavailable()` first.
+7. Look at the login page: let the text for `tryAgain` on the code step offer a new code, and decide whether the page
+   should start over when a visitor comes back to it (README, step 3).
+
 ## 0.3.0
 
 What the next app needs: it is stricter than the package was on four points. Everything new is optional, except two
