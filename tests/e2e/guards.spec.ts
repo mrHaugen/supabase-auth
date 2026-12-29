@@ -46,6 +46,22 @@ test.describe('[3] sign-in before data', () => {
 		expect(body).toContain('/login');
 	});
 
+	// `protect` is asked when a request reaches the server. A link inside the
+	// app asks the server only when the page it leads to has a load there: the
+	// group has one, in its layout, and that load asks `requireUser()`.
+	test('a link into (app) sends a visitor to login too: the load of the group asks', async ({ page }) => {
+		await page.goto('/');
+		await expect(page.getByTestId('state')).toHaveText('signed out');
+		await page.evaluate(() => ((window as { samePage?: boolean }).samePage = true));
+
+		await page.getByRole('link', { name: 'App', exact: true }).click();
+
+		await expect(page).toHaveURL('/login?next=%2Fapp');
+		await expect(page.getByLabel('Email')).toBeVisible();
+		// The browser changed page by itself: nothing was asked for by its address.
+		expect(await page.evaluate(() => (window as { samePage?: boolean }).samePage)).toBe(true);
+	});
+
 	test('a remote call without sign-in is answered 401, whatever page it says it comes from', async ({ page }) => {
 		await page.goto('/probe');
 
