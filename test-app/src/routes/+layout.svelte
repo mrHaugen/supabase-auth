@@ -20,6 +20,7 @@
 <header>
 	<a href="/">Home</a>
 	<a href="/app">App</a>
+	<a href="/private">Private</a>
 	{#if data.user}
 		<span data-testid="user">{data.user.email}</span>
 		<form {...signOutForm}>

@@ -6,6 +6,10 @@ import { expect, newUser, rewriteSession, storedSession, test } from './fixtures
 // cannot be refreshed, nobody is trusted and nobody loses their session.
 
 const SECRET = 'only for signed-in users';
+// The app's own text for the 503, in `src/error.html` and in `+error.svelte`.
+const OWN_TEXT = 'We cannot check who you are right now';
+/** As a browser asks for a page. */
+const HTML = { accept: 'text/html,application/xhtml+xml' };
 
 async function supabaseIs(proxy: string, mode: 'ok' | 'down' | '503' | '429'): Promise<void> {
 	const answer = await fetch(`${proxy}/__outage`, { method: 'POST', body: mode });
@@ -66,10 +70,26 @@ test.describe('a token that must be refreshed while Supabase is away', () => {
 			await supabaseIs(supabaseUrl, mode);
 
 			// A page behind `protect`: not the page, and not the login page either.
-			const guarded = await context.request.get('/app', { maxRedirects: 0 });
+			const guarded = await context.request.get('/app', { maxRedirects: 0, headers: HTML });
 			expect(guarded.status()).toBe(503);
-			expect(await guarded.text()).not.toContain(SECRET);
+			const refusal = await guarded.text();
+			expect(refusal).not.toContain(SECRET);
 			expect(setCookies(guarded)).toEqual([]);
+			// `protect` threw in the hook: the app's `src/error.html`, with its own text for a 503.
+			expect(refusal).toContain('data-status="503"');
+			expect(refusal).toContain(OWN_TEXT);
+
+			// A page that asks `requireUser()` in its load: the app's `+error.svelte`, inside the layout.
+			const own = await context.request.get('/private', { maxRedirects: 0, headers: HTML });
+			expect(own.status()).toBe(503);
+			const shown = await own.text();
+			expect(shown).toContain('data-testid="outage"');
+			expect(shown).toContain(OWN_TEXT);
+			expect(shown).toContain('<header');
+
+			// An endpoint tells the outage from a visitor who is not signed in.
+			const endpoint = await context.request.get('/api/me');
+			expect(endpoint.status()).toBe(503);
 
 			// Remote functions that need a sign-in; the one open to everyone sees nobody.
 			await page.goto('/probe');
@@ -79,6 +99,9 @@ test.describe('a token that must be refreshed while Supabase is away', () => {
 			await expect(page.getByTestId('answer')).toHaveText('error 503');
 			expect(await remoteStatus(page, 'Who am I')).toBe(200);
 			await expect(page.getByTestId('answer')).toHaveText('null');
+			// ...and can tell why: nobody is signed in, or Supabase cannot say.
+			expect(await remoteStatus(page, 'Unavailable')).toBe(200);
+			await expect(page.getByTestId('answer')).toHaveText('true');
 
 			// A public page is served, to nobody: the token that ran out is not trusted.
 			const home = await context.request.get('/');
@@ -87,6 +110,8 @@ test.describe('a token that must be refreshed while Supabase is away', () => {
 			expect(html).toContain('signed out');
 			expect(html).not.toContain(email);
 			expect(setCookies(home)).toEqual([]);
+			// The app's own hook, after `supabaseAuth()`, knew that Supabase could not say.
+			expect(home.headers()['x-seen']).toBe('unavailable');
 
 			// Through all of it the browser kept its session and the hint.
 			expect(await held(context)).toEqual(cookies);
@@ -95,6 +120,8 @@ test.describe('a token that must be refreshed while Supabase is away', () => {
 			const again = await context.request.get('/app', { maxRedirects: 0 });
 			expect(again.status()).toBe(200);
 			expect(await again.text()).toContain(email);
+			expect(again.headers()['x-seen']).toBe('user');
+			expect((await context.request.get('/api/me')).status()).toBe(200);
 			expect((await storedSession(context)).access_token).not.toBe(before.access_token);
 			expect((await context.cookies()).some((cookie) => cookie.name === 'signed_in')).toBe(true);
 		});
@@ -114,6 +141,25 @@ test.describe('a token that must be refreshed while Supabase is away', () => {
 		expect(guarded.status()).toBe(303);
 		expect(guarded.headers()['location']).toBe('/login?next=%2Fapp');
 		expect(await held(context)).toEqual([]);
+	});
+
+	test('a visitor without a session is nobody, not an outage, also while Supabase is away', async ({
+		page,
+		context,
+		supabaseUrl
+	}) => {
+		await supabaseIs(supabaseUrl, 'down');
+
+		const home = await context.request.get('/');
+		expect(home.headers()['x-seen']).toBe('nobody');
+		expect((await context.request.get('/api/me')).status()).toBe(401);
+		const own = await context.request.get('/private', { maxRedirects: 0 });
+		expect(own.status()).toBe(303);
+		expect(own.headers()['location']).toBe('/login?next=%2Fprivate');
+
+		await page.goto('/probe');
+		expect(await remoteStatus(page, 'Unavailable')).toBe(200);
+		await expect(page.getByTestId('answer')).toHaveText('false');
 	});
 });
 

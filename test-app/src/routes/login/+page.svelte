@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { checkCode, requestCode } from './login.remote';
 
@@ -8,9 +9,15 @@
 	// The address travels from the first form to the second in a hidden field, never in the URL.
 	const email = $derived(checkCode.result?.email ?? sent?.email ?? '');
 	const step = $derived(checkCode.result || sent ? 'code' : 'email');
-	// A remote form keeps its answer while the page's JavaScript lives, so a
-	// visitor who leaves and comes back still meets the second step. This
-	// link loads the page anew, which starts over.
+	// A remote form keeps its answer until the page is loaded again, so a
+	// visitor who leaves and comes back would meet the second step, for the
+	// address asked for before. This page starts over, in two ways. A visitor
+	// who comes here by a link or a redirect in the app (anything but a page
+	// load, which is `enter`) gets the page loaded anew:
+	afterNavigate(({ type }) => {
+		if (type !== 'enter' && (requestCode.result || checkCode.result)) location.reload();
+	});
+	// and so does one who follows this link from the second step.
 	const next = $derived(page.url.searchParams.get('next'));
 	const startOver = $derived(next === null ? '/login' : `/login?next=${encodeURIComponent(next)}`);
 </script>

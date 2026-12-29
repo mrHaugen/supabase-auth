@@ -2,7 +2,7 @@
 	// A public page that calls remote functions meant for signed-in users, as
 	// anyone on the internet can: the tests watch what the server answers.
 	import { getSecret, save } from '../(app)/app/notes.remote';
-	import { whoAmI } from '../session.remote';
+	import { cannotSay, whoAmI } from '../session.remote';
 
 	let answer = $state('');
 
@@ -19,4 +19,5 @@
 <button onclick={() => call(() => getSecret())}>Query</button>
 <button onclick={() => call(() => save())}>Command</button>
 <button onclick={() => call(() => whoAmI())}>Who am I</button>
+<button onclick={() => call(() => cannotSay())}>Unavailable</button>
 <p data-testid="answer">{answer}</p>

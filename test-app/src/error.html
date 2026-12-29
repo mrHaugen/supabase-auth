@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>%sveltekit.status%</title>
+		<!-- What a hook threw, `protect` included: no layout and no load has run, and
+		     the page is one file for every status. The status picks the text. -->
+		<style>
+			[data-status='503'] .other,
+			body:not([data-status='503']) .outage {
+				display: none;
+			}
+		</style>
+	</head>
+	<body data-status="%sveltekit.status%">
+		<h1 class="outage">We cannot check who you are right now. Try again in a moment.</h1>
+		<h1 class="other">%sveltekit.status% %sveltekit.error.message%</h1>
+	</body>
+</html>
